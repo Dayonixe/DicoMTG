@@ -774,7 +774,7 @@
           </div>
           <div id="deck-library-actions" class="deck-actions">
             <button type="button" data-deck-action="new">Nouveau deck</button>
-            <button type="button" data-deck-action="import">Importer un CSV</button>
+            <button type="button" data-deck-action="import">Importer</button>
           </div>
         </div>
 
@@ -806,7 +806,7 @@
                 <div class="deck-actions">
                   <button type="button" data-deck-action="back">Retour aux decks</button>
                   <button type="button" data-deck-action="save">Enregistrer</button>
-                  <button type="button" data-deck-action="replace">Remplacer par un CSV</button>
+                  <button type="button" data-deck-action="replace">Mettre à jour via import</button>
                   <button type="button" data-deck-action="delete">Supprimer le deck</button>
                 </div>
               </section>
@@ -864,12 +864,21 @@
           </dialog>
           <dialog id="deck-import-dialog" aria-labelledby="deck-import-title">
             <h3 id="deck-import-title">Importer un deck</h3>
-            <div class="field">
-              <label for="deck-import-choice">Deck du fichier CSV</label>
-              <select id="deck-import-choice"></select>
+            <div class="deck-import-sources">
+              <button type="button" data-deck-action="import-file">Choisir un fichier CSV</button>
+              <div id="deck-import-file-selection" class="field" hidden>
+                <label for="deck-import-choice">Deck du fichier CSV</label>
+                <select id="deck-import-choice"></select>
+              </div>
+              <div class="field">
+                <label for="deck-import-text">Coller une liste de cartes</label>
+                <textarea id="deck-import-text" rows="8" placeholder="1 Abyssal Harvester (FDN) 54"
+                  spellcheck="false" autofocus></textarea>
+              </div>
             </div>
+            <p id="deck-import-error" class="field-error" role="alert" hidden></p>
             <div class="deck-actions">
-              <button type="button" data-deck-action="confirm-import">Ouvrir dans l’éditeur</button>
+              <button type="button" data-deck-action="confirm-import" disabled>Ouvrir dans l’éditeur</button>
               <button type="button" data-deck-action="cancel-import">Annuler</button>
             </div>
           </dialog>

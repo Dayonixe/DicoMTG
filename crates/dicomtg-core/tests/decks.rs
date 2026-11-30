@@ -2,8 +2,49 @@ use std::{error::Error, io::Cursor};
 
 use dicomtg_core::{
     CollectionStore, DeckFormat, build_collection, import_collection_csv, import_decks_csv,
-    import_mtgjson_cards_csv,
+    import_deck_text, import_mtgjson_cards_csv,
 };
+
+#[test]
+fn imports_pasted_decklists_with_or_without_printings() -> Result<(), Box<dyn Error>> {
+    let with_printings = import_deck_text(
+        concat!(
+            "\u{feff}1 Bloodthirsty Conqueror (PFDN) 58p\r\n",
+            "1 Graveshifter (PLST) MOC-251\r\n",
+            "1 Scavenger Regent / Exude Toxin (TDM) 90\r\n",
+            "25 Swamp (SCD) 344\r\n\r\nSIDEBOARD:\r\n",
+            "1 Burglar Rat (J22) 384",
+        ),
+        "Test",
+    )?;
+    assert_eq!(with_printings.name, "Test");
+    assert_eq!(with_printings.format, DeckFormat::Freeform);
+    assert_eq!(with_printings.cards[0].set_code, "PFDN");
+    assert_eq!(with_printings.cards[0].collector_number, "58p");
+    assert_eq!(with_printings.cards[1].collector_number, "MOC-251");
+    assert_eq!(with_printings.cards[2].name, "Scavenger Regent // Exude Toxin");
+    assert_eq!(with_printings.cards[3].quantity, 25);
+    assert_eq!(with_printings.cards[4].board, "sideboard");
+    assert_eq!(with_printings.cards[4].collector_number, "384");
+
+    let names_only = import_deck_text(
+        "1 Unholy Annex/Ritual Chamber\n1 Scavenger Regent\n\nSIDEBOARD:\n1 Alchemist's Assistant",
+        "Test",
+    )?;
+    assert_eq!(names_only.cards[0].name, "Unholy Annex // Ritual Chamber");
+    assert!(names_only.cards[0].set_code.is_empty());
+    assert!(names_only.cards[0].collector_number.is_empty());
+    assert_eq!(names_only.cards[1].name, "Scavenger Regent");
+    assert_eq!(names_only.cards[2].name, "Alchemist's Assistant");
+    assert_eq!(names_only.cards[2].board, "sideboard");
+    assert!(
+        import_deck_text("1 Swamp\n\nSIDEBOARD:\n0 Duress", "Test")
+            .unwrap_err()
+            .contains("ligne 4")
+    );
+    assert!(import_deck_text("SIDEBOARD:", "Test").is_err());
+    Ok(())
+}
 
 #[test]
 fn imports_the_two_deck_exports_and_preserves_sorted_sections() -> Result<(), Box<dyn Error>> {
@@ -131,6 +172,9 @@ fn finds_unique_front_face_aliases_without_guessing_ambiguous_names() -> Result<
         "colorIdentity,colors,finishes,keywords,language,manaCost,manaValue,name,number,power,rarity,setCode,text,toughness,type,types,uuid\n",
         "U,U,nonfoil,,English,{2}{U},3.0,Behold the Unspeakable // Vision of the Unspeakable,48,,uncommon,NEO,,,Enchantment,Enchantment,behold\n",
         "B,B,nonfoil,,English,{1}{B},2.0,Life of Toshiro Umezawa // Memory of Toshiro,108,,uncommon,NEO,,,Enchantment,Enchantment,life\n",
+        "B,B,nonfoil,,English,{3}{B},4.0,Scavenger Regent // Exude Toxin,90,4,rare,TDM,,4,Creature,Creature,scavenger-regular\n",
+        "B,B,nonfoil,,English,{3}{B},4.0,Scavenger Regent // Exude Toxin // Scavenger Regent // Exude Toxin,379,4,rare,TDM,,4,Creature,Creature,scavenger-extended\n",
+        ",,nonfoil,,English,,0.0,Scavenger Regent // Scavenger Regent,45,,token,ATDM,,,Card,Card,scavenger-art\n",
         "U,U,nonfoil,,English,{1}{U},2.0,Riddle // First,1,,common,TST,,,Creature,Creature,riddle1\n",
         "U,U,nonfoil,,English,{1}{U},2.0,Riddle // Second,2,,common,TST,,,Creature,Creature,riddle2\n",
     )))?;
@@ -138,12 +182,13 @@ fn finds_unique_front_face_aliases_without_guessing_ambiguous_names() -> Result<
     let names = [
         "behold the unspeakable",
         "Life of Toshiro Umezawa",
+        "Scavenger Regent",
         "Riddle",
     ]
     .map(str::to_owned);
     let cards = serde_json::to_value(store.find_deck_cards("", &names, false)?)?;
     let cards = cards.as_array().unwrap();
-    assert_eq!(cards.len(), 2);
+    assert_eq!(cards.len(), 3);
     assert!(cards.iter().any(|card| {
         card["name"] == "Behold the Unspeakable // Vision of the Unspeakable"
             && card["requestedName"] == "behold the unspeakable"
@@ -152,6 +197,11 @@ fn finds_unique_front_face_aliases_without_guessing_ambiguous_names() -> Result<
     assert!(cards.iter().any(|card| {
         card["name"] == "Life of Toshiro Umezawa // Memory of Toshiro"
             && card["requestedName"] == "Life of Toshiro Umezawa"
+    }));
+    assert!(cards.iter().any(|card| {
+        card["name"] == "Scavenger Regent // Exude Toxin"
+            && card["requestedName"] == "Scavenger Regent"
+            && card["collectorNumber"] == "90"
     }));
     Ok(())
 }

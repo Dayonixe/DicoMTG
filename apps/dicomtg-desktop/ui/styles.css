@@ -1052,6 +1052,23 @@ main {
   background: #090a0bc9;
 }
 
+#deck-import-dialog {
+  width: 32rem;
+}
+
+.deck-import-sources {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.deck-import-sources > button {
+  justify-self: start;
+}
+
+.deck-import-sources textarea {
+  resize: vertical;
+}
+
 #deck-import-dialog .deck-actions,
 #deck-quantity-dialog .deck-actions {
   margin-top: 1rem;
@@ -1834,7 +1851,8 @@ button.chart-column.is-selected {
 }
 
 .field input,
-.field select {
+.field select,
+.field textarea {
   width: 100%;
   min-height: 2.65rem;
   padding: 0.55rem 0.7rem;

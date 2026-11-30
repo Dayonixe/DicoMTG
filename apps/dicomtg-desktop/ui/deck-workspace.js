@@ -66,6 +66,11 @@ export function createDeckWorkspace(invoke, {
   const importDialog = controls["deck-import-dialog"];
   const importChoice = controls["deck-import-choice"];
   const fileInput = controls["deck-import-file"];
+  const importText = get("deck-import-text");
+  const importFileSelection = get("deck-import-file-selection");
+  const importError = get("deck-import-error");
+  const importFileButton = importDialog.querySelector('[data-deck-action="import-file"]');
+  const importConfirmButton = importDialog.querySelector('[data-deck-action="confirm-import"]');
   const status = controls["deck-status"];
   const error = controls["deck-error"];
   const cardMenu = controls["deck-card-menu"];
@@ -943,45 +948,112 @@ export function createDeckWorkspace(invoke, {
   function selectImport(replace) {
     if (!invoke || !mayDiscard()) return;
     replaceImport = replace;
-    fileInput.value = "";
-    fileInput.click();
+    pendingImport = undefined;
+    importText.value = "";
+    importChoice.replaceChildren();
+    showImportError();
+    updateImportControls();
+    setUiText(get("deck-import-title"), replace ? "Remplacer le contenu du deck" : "Importer un deck");
+    importDialog.showModal();
+  }
+
+  function showImportError(message) {
+    setUiText(importError, message ? String(message) : "");
+    importError.hidden = !message;
+  }
+
+  function updateImportControls() {
+    importFileSelection.hidden = !pendingImport;
+    importFileButton.disabled = importText.disabled = importChoice.disabled = busy;
+    importConfirmButton.disabled = busy || (!pendingImport && !importText.value.trim());
+    importDialog.setAttribute("aria-busy", String(busy));
+  }
+
+  function nextDeckName() {
+    const names = new Set(savedDecks.map((deck) => deckCardKey(deck.name)));
+    const base = t("Nouveau deck");
+    let name = base;
+    for (let number = 2; names.has(deckCardKey(name)); number++) name = base + " " + number;
+    return name;
+  }
+
+  function openImportedDeck(imported) {
+    const replace = replaceImport;
+    const deck = replace
+      ? { ...imported, id: replace.id, revision: replace.revision, name: replace.name,
+          format: imported.format === "freeform" ? replace.format : imported.format, colors: replace.colors }
+      : imported;
+    importDialog.close();
+    openDeck(deck, true);
+    setUiText(status, "Vérifiez le deck, puis enregistrez-le.");
+  }
+
+  async function confirmImport() {
+    if (busy) return;
+    if (pendingImport) {
+      const imported = pendingImport[Number(importChoice.value)];
+      if (imported) openImportedDeck(imported);
+      return;
+    }
+    const text = importText.value;
+    if (!text.trim()) return;
+    busy = true;
+    showImportError();
+    updateImportControls();
+    let deck;
+    try {
+      deck = await invoke("preview_deck_text_import", { text, name: replaceImport?.name ?? nextDeckName() });
+    } catch (issue) {
+      showImportError(issue);
+    } finally {
+      busy = false;
+      updateImportControls();
+    }
+    if (deck) openImportedDeck(deck);
   }
 
   fileInput.addEventListener("change", async () => {
     const file = fileInput.files?.item(0);
-    if (!file || busy) return;
+    if (!file || busy || !importDialog.open) return;
+    pendingImport = undefined;
     if (file.size > 20 * 1024 * 1024) {
-      showError("Le fichier CSV dépasse 20 Mio.");
+      showImportError("Le fichier CSV dépasse 20 Mio.");
+      updateImportControls();
       return;
     }
     busy = true;
-    showError();
-    setUiText(status, "Lecture du fichier CSV…");
+    showImportError();
+    updateImportControls();
     try {
       const decks = await invoke("preview_deck_import", { csv: await file.text(), filename: file.name });
-      pendingImport = { decks, replace: replaceImport };
+      pendingImport = decks;
+      importText.value = "";
       importChoice.replaceChildren(...decks.map((deck, index) => option(index, deck.name + " · " + t(DECK_FORMATS[deck.format].label))));
-      setUiText(get("deck-import-title"), replaceImport ? "Remplacer le contenu du deck" : "Importer un deck");
-      importDialog.showModal();
     } catch (issue) {
-      showError(issue);
+      showImportError(issue);
     } finally {
       busy = false;
-      status.textContent = "";
+      updateImportControls();
     }
+  });
+
+  importText.addEventListener("input", () => {
+    if (importText.value.trim()) pendingImport = undefined;
+    showImportError();
+    updateImportControls();
   });
 
   const handlers = {
     new: () => {
       if (!mayDiscard()) return;
-      const names = new Set(savedDecks.map((deck) => deckCardKey(deck.name)));
-      const base = t("Nouveau deck");
-      let name = base;
-      for (let number = 2; names.has(deckCardKey(name)); number++) name = base + " " + number;
-      openDeck({ name, format: "standard", colors: [], cards: [] });
+      openDeck({ name: nextDeckName(), format: "standard", colors: [], cards: [] });
       controls["deck-name"].select();
     },
     import: () => selectImport(),
+    "import-file": () => {
+      fileInput.value = "";
+      fileInput.click();
+    },
     replace: () => selectImport(draft),
     back: () => {
       if (!mayDiscard()) return;
@@ -990,24 +1062,19 @@ export function createDeckWorkspace(invoke, {
     },
     save,
     delete: () => removeDeck(draft),
-    "cancel-import": () => importDialog.close(),
-    "confirm-import": () => {
-      const imported = pendingImport?.decks[Number(importChoice.value)];
-      if (!imported) return;
-      const replace = pendingImport.replace;
-      const deck = replace
-        ? { ...imported, id: replace.id, revision: replace.revision, name: replace.name,
-            format: imported.format === "freeform" ? replace.format : imported.format, colors: replace.colors }
-        : imported;
-      importDialog.close();
-      openDeck(deck, true);
-      setUiText(status, "Vérifiez le deck, puis enregistrez-le.");
-    },
+    "cancel-import": () => { if (!busy) importDialog.close(); },
+    "confirm-import": confirmImport,
   };
   for (const button of root.querySelectorAll("[data-deck-action]")) {
     button.addEventListener("click", handlers[button.dataset.deckAction]);
   }
-  importDialog.addEventListener("close", () => { pendingImport = undefined; });
+  importDialog.addEventListener("cancel", (event) => { if (busy) event.preventDefault(); });
+  importDialog.addEventListener("close", () => {
+    if (importDialog.open) return;
+    pendingImport = replaceImport = undefined;
+    importText.value = "";
+    importChoice.replaceChildren();
+  });
   quantityDialog.addEventListener("close", () => {
     if (quantityDialog.returnValue === "add" && quantityTarget) {
       increaseQuantity(quantityTarget, controls["deck-quantity-add"].valueAsNumber);

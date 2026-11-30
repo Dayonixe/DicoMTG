@@ -25,7 +25,7 @@ use dicomtg_core::{
 };
 use serde::{Deserialize, Serialize};
 use dicomtg_core::{
-    Deck, DeckCardInfo, DeckCardLegality, DeckLegalityTarget, DeckWorkspace, SavedDeck, import_decks_csv,
+    Deck, DeckCardInfo, DeckCardLegality, DeckLegalityTarget, DeckWorkspace, SavedDeck, import_deck_text, import_decks_csv,
     GameLocalizations, load_deck_legalities, update_game_localization,
 };
 use tauri::{
@@ -737,6 +737,11 @@ pub async fn load_game_localizations(
 #[tauri::command(async)]
 pub fn preview_deck_import(csv: String, filename: String) -> Result<Vec<Deck>, String> {
     import_decks_csv(&csv, &filename)
+}
+
+#[tauri::command(async)]
+pub fn preview_deck_text_import(text: String, name: String) -> Result<Deck, String> {
+    import_deck_text(&text, &name)
 }
 
 #[tauri::command]

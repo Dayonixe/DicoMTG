@@ -40,6 +40,54 @@ test("resolves known hashes and falls back safely to the overview", () => {
   assert.equal(pageFromHash("#unknown"), "overview");
 });
 
+test("previews pasted decklists and keeps the CSV deck picker and replacement flow", async () => {
+  const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
+  assert.match(html, /data-deck-action="import">Importer<\/button>/);
+  assert.match(html, /<textarea id="deck-import-text"/);
+  assert.match(html, /data-deck-action="import-file"/);
+  const script = readFileSync(new URL("./deck-workspace.js", import.meta.url), "utf8");
+  const code = script.slice(script.indexOf("  function selectImport("), script.indexOf('  fileInput.addEventListener("change"'));
+  const saved = { id: 3, revision: 2, name: "Standard", format: "standard", colors: ["B"] };
+  const imported = { name: "Nouveau deck", format: "freeform", colors: [], cards: [{ name: "Duress", board: "sideboard" }] };
+  const title = {}, text = { value: "" }, error = {};
+  const dialog = { open: false, showModal() { this.open = true; }, close() { this.open = false; }, setAttribute() {} };
+  const opened = [];
+  const requests = [];
+  const context = {
+    replaceImport: undefined, pendingImport: undefined, busy: false, savedDecks: [saved],
+    importDialog: dialog, importText: text, importError: error, importFileSelection: {},
+    importFileButton: {}, importConfirmButton: {}, importChoice: { value: "0", replaceChildren() {} },
+    deckCardKey, mayDiscard: () => true, get: () => title, status: {},
+    openDeck: (deck, dirty) => { opened.push({ deck, dirty }); },
+    async invoke(command, { text: source, name }) {
+      requests.push({ command, source, name });
+      if (source === "invalid") throw new Error("Ligne 1");
+      return imported;
+    },
+  };
+  const handlers = runInNewContext(code + "\n({ selectImport, confirmImport });", context);
+  handlers.selectImport(saved);
+  assert.equal(dialog.open, true);
+  text.value = "invalid";
+  await handlers.confirmImport();
+  assert.equal(dialog.open, true);
+  assert.match(error.textContent, /Ligne 1/);
+  text.value = "SIDEBOARD:\n1 Duress";
+  await handlers.confirmImport();
+  assert.deepEqual(requests[1], { command: "preview_deck_text_import", source: text.value, name: saved.name });
+  assert.deepEqual({ ...opened[0].deck }, { ...saved, cards: imported.cards });
+  assert.equal(opened[0].dirty, true);
+  assert.equal(dialog.open, false);
+
+  handlers.selectImport();
+  const csvDeck = { ...imported, name: "Choisi dans Sorted" };
+  context.pendingImport = [imported, csvDeck];
+  context.importChoice.value = "1";
+  await handlers.confirmImport();
+  assert.equal(opened[1].deck, csvDeck);
+  assert.equal(requests.length, 2);
+});
+
 test("renders one navigation entry and one page for every route", () => {
   const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
   const pages = [...html.matchAll(/data-page="([^"]+)"/g)].map((match) => match[1]);

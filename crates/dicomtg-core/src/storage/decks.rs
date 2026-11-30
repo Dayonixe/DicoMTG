@@ -288,25 +288,34 @@ impl CollectionStore {
             }
             let names = serde_json::to_string(names).map_err(deck_data_error)?;
             // Indexed prefix bounds cover every printing whose name starts with the supplied front face.
-            // Prefer an exact name, and leave ambiguous front names unresolved.
+            // Some printings repeat the complete name. Ignore that repetition when detecting ambiguity.
             let sql = format!(
                 "WITH requested(name) AS (SELECT DISTINCT value FROM json_each(?1)),
                  exact AS (
                    SELECT MIN(card.uuid) AS uuid, requested.name AS requested_name
                    FROM requested JOIN catalog_cards card ON card.name COLLATE NOCASE = requested.name
                    WHERE card.rarity <> 'token' GROUP BY requested.name COLLATE NOCASE
-                 ), candidates AS (
-                   SELECT * FROM exact
-                   UNION ALL
-                   SELECT MIN(card.uuid), requested.name
+                 ), face_matches AS (
+                   SELECT MIN(card.uuid) AS uuid, requested.name AS requested_name, card.name
                    FROM requested JOIN catalog_cards card
                      ON card.name COLLATE NOCASE >= (requested.name || ' // ')
                     AND card.name COLLATE NOCASE < (requested.name || ' //!')
                    WHERE card.rarity <> 'token' AND NOT EXISTS (
                      SELECT 1 FROM exact WHERE requested_name COLLATE NOCASE = requested.name
                    )
-                   GROUP BY requested.name COLLATE NOCASE
-                   HAVING COUNT(DISTINCT card.name COLLATE NOCASE) = 1
+                   GROUP BY requested.name COLLATE NOCASE, card.name COLLATE NOCASE
+                 ), candidates AS (
+                   SELECT * FROM exact
+                   UNION ALL
+                   SELECT MIN(face.uuid), face.requested_name
+                   FROM face_matches face
+                   WHERE NOT EXISTS (
+                     SELECT 1 FROM face_matches base
+                     WHERE base.requested_name COLLATE NOCASE = face.requested_name
+                       AND face.name COLLATE NOCASE = (base.name || ' // ' || base.name)
+                   )
+                   GROUP BY face.requested_name COLLATE NOCASE
+                   HAVING COUNT(*) = 1
                  ) {CARD_DETAILS}",
             );
             let mut statement = self.connection.prepare_cached(&sql)?;

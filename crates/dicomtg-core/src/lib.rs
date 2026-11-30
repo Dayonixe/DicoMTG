@@ -28,7 +28,7 @@ pub use card_localization::{
     load_card_localization_for_language,
 };
 pub use card_localization::{DeckCardLegality, DeckLegalityTarget, load_deck_legalities};
-pub use decks::{Deck, DeckCard, DeckFormat, SavedDeck, import_decks_csv};
+pub use decks::{Deck, DeckCard, DeckFormat, SavedDeck, import_deck_text, import_decks_csv};
 pub use game_localization::{LocalizedCardNames, LocalizedSetNames, update_game_localization};
 pub use storage::decks::{DeckCardInfo, DeckWorkspace};
 pub use storage::game_localization::GameLocalizations;

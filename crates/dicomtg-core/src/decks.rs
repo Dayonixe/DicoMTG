@@ -217,3 +217,87 @@ pub fn import_decks_csv(text: &str, filename: &str) -> Result<Vec<Deck>, String>
         })
         .collect()
 }
+
+pub fn import_deck_text(text: &str, name: &str) -> Result<Deck, String> {
+    if text.len() > 20 * 1024 * 1024 {
+        return Err("Le texte du deck dépasse 20 Mio.".to_owned());
+    }
+    let mut deck = Deck {
+        name: name.to_owned(),
+        ..Deck::default()
+    };
+    let mut board = "main";
+    for (index, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let section = line.trim_end_matches(':').trim_end().to_ascii_lowercase();
+        let next_board = match section.as_str() {
+            "deck" | "main" | "main deck" | "mainboard" => Some("main"),
+            "sideboard" => Some("sideboard"),
+            "commander" | "commanders" => Some("commander"),
+            "considering" | "maybeboard" | "maybe board" => Some("considering"),
+            _ => None,
+        };
+        if let Some(next_board) = next_board {
+            board = next_board;
+            continue;
+        }
+
+        let invalid = || {
+            format!(
+                "Indiquez une quantité positive suivie du nom de la carte à la ligne {}.",
+                index + 1
+            )
+        };
+        let (quantity, card) = line.split_once(char::is_whitespace).ok_or_else(invalid)?;
+        let quantity = quantity
+            .parse::<u32>()
+            .ok()
+            .filter(|quantity| *quantity > 0)
+            .ok_or_else(invalid)?;
+        let (name, key) = deck_text_printing(card.trim());
+        let name = name
+            .split('/')
+            .map(str::trim)
+            .filter(|face| !face.is_empty())
+            .collect::<Vec<_>>()
+            .join(" // ");
+        if name.is_empty() {
+            return Err(invalid());
+        }
+        if board == "commander" {
+            deck.format = DeckFormat::Commander;
+        }
+        deck.cards.push(DeckCard {
+            name,
+            quantity,
+            board: board.to_owned(),
+            set_code: key.set_code().to_owned(),
+            collector_number: key.collector_number().to_owned(),
+            printing: String::new(),
+            language: String::new(),
+            card_type: String::new(),
+            mana_cost: String::new(),
+        });
+    }
+    if deck.cards.is_empty() {
+        return Err("Aucune carte dans le texte du deck.".to_owned());
+    }
+    deck.validate()?;
+    Ok(deck)
+}
+
+fn deck_text_printing(card: &str) -> (&str, PrintingKey) {
+    if let Some((printing, number)) = card.rsplit_once(char::is_whitespace)
+        && let Some(printing) = printing.trim_end().strip_suffix(')')
+        && let Some((name, set)) = printing.rsplit_once(" (")
+        && (2..=8).contains(&set.len())
+        && set.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        && number.bytes().any(|byte| byte.is_ascii_digit())
+    {
+        return (name.trim_end(), PrintingKey::new(set, number));
+    }
+    (card, PrintingKey::new("", ""))
+}
