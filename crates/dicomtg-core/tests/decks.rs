@@ -25,7 +25,7 @@ fn imports_the_two_deck_exports_and_preserves_sorted_sections() -> Result<(), Bo
             "Deck,Faldorn,mtg,mtg_commander,Main Deck,1,Abrade,DSK,149,Normal,fr\n",
             "Deck,Faldorn,mtg,mtg_commander,Sideboard,1,Forest,DSK,272,Normal,\n",
             "Deck,Kaito,mtg,mtg_standard,Main Deck,1,Island,DSK,270,Normal,\n",
-            "Deck,Ignore,pokemon,,,1,Pikachu,SV,001,Normal,\n",
+            "Deck,Faldorn,pokemon,,,1,Pikachu,SV,001,Normal,\n",
         ),
         "export_sorted.csv",
     )?;
@@ -48,6 +48,28 @@ fn imports_the_two_deck_exports_and_preserves_sorted_sections() -> Result<(), Bo
     assert_eq!(sorted[0].cards[0].set_code, "CLB");
     assert_eq!(sorted[0].cards[0].printing, "Foil");
     assert_eq!(sorted[0].cards[1].language, "fr");
+    Ok(())
+}
+
+#[test]
+fn searches_magic_catalog_without_a_collection() -> Result<(), Box<dyn Error>> {
+    let mut store = CollectionStore::in_memory()?;
+    let catalog = import_mtgjson_cards_csv(concat!(
+        "colorIdentity,colors,finishes,keywords,language,manaCost,manaValue,name,number,power,rarity,setCode,text,toughness,type,types,uuid\n",
+        "R,R,nonfoil,,English,{R},2.0,Abrade,1,,common,TST,Destroy target artifact,,Instant,Instant,abrade\n",
+        "R,R,nonfoil,,English,{R},2.0,Abrade,2,,uncommon,TST,Destroy target artifact,,Instant,Instant,abrade-2\n",
+        "G,G,nonfoil,,English,,0.0,Wurm,3,5,token,TTST,,5,Token Creature — Wurm,Token|Creature,wurm\n",
+    ).as_bytes())?;
+    store.replace_catalog(&catalog)?;
+
+    let cards = serde_json::to_value(store.find_catalog_cards("abr")?)?;
+    assert_eq!(cards.as_array().unwrap().len(), 1);
+    assert_eq!(cards[0]["name"], "Abrade");
+    assert_eq!(cards[0]["rulesText"], "Destroy target artifact");
+    assert_eq!(store.find_catalog_cards("wurm")?.len(), 1);
+    assert!(store.find_deck_cards("wurm", &[], false)?.is_empty());
+    assert!(store.find_catalog_cards("pikachu")?.is_empty());
+    assert!(store.find_catalog_cards(" ")?.is_empty());
     Ok(())
 }
 

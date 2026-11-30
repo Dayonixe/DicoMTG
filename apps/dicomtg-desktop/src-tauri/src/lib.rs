@@ -46,6 +46,7 @@ pub fn run() -> Result<(), tauri::Error> {
             commands::load_deck_workspace,
             commands::list_saved_decks,
             commands::search_deck_cards,
+            commands::search_card_catalog,
             commands::preview_deck_import,
             commands::save_deck,
             commands::delete_deck,

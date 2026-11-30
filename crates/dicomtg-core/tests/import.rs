@@ -15,7 +15,7 @@ fn imports_sorted_magic_folders_with_language_and_finish() -> Result<(), Box<dyn
         "Folder,Owned,mtg,,2,Counterspell,STA,15,Foil,fr\r\n",
         "Folder,Owned,mtg,,3,Counterspell,STA,15,Normal,en\r\n",
         "Deck,Sample,mtg,Main Deck,4,Counterspell,STA,15,Normal,\r\n",
-        "Folder,Other,pok,,5,Squirtle,TST,15,Reverse Holo,fr\r\n",
+        "Folder,Owned,pok,,5,Squirtle,TST,15,Reverse Holo,fr\r\n",
     );
     let report = import_collection_csv(csv.as_bytes())?;
     assert_eq!(report.cards().len(), 3);

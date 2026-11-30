@@ -7,8 +7,9 @@ import {
   filterOverviewItems, mostExpensiveOverviewItem, nextChartSelection,
   overviewDistribution, overviewDistributionFromTotals, overviewMetrics,
 } from "./charts.js";
-import { findCardsByName, groupCardPrintings, groupCardVariants } from "./card-search.js";
+import { cardNameSuggestions, findCardsByName, groupCardPrintings, groupCardVariants } from "./card-search.js";
 import { cardsTableCsv } from "./csv-export.js";
+import { deckCardKey } from "./deck-assistant.js";
 import { cardLanguage, displayedCardName, displayedSetName, setGameLocalizations } from "./game-localization.js";
 import { countText, setUiAttribute, setUiText, t } from "./interface-language.js";
 import { PAGE_IDS, pageFromHash } from "./navigation.js";
@@ -277,6 +278,38 @@ test("groups the card detail by name and removes printing-specific facts", () =>
   assert.doesNotMatch(script, /\["Langue"|Prix de référence|Date du prix/);
 });
 
+test("suggests and opens a card from the Magic catalog without a collection", async () => {
+  const script = readFileSync(new URL("./app.js", import.meta.url), "utf8");
+  const search = script.slice(
+    script.indexOf("function searchCardCatalog("),
+    script.indexOf("function refreshCardFilterOptions("),
+  );
+  const card = { name: "Wurm", uuid: "wurm", rarity: "token" };
+  const cardDetailSearch = { value: "wur" };
+  const calls = [];
+  let timer;
+  let suggestions;
+  let opened;
+  const handlers = runInNewContext(search + "\n({ refreshDetailSuggestions, submitCardDetailSearch });", {
+    window: { location: { hash: "#card" }, setTimeout: (action) => { timer = action; }, clearTimeout() {} },
+    cardDetailSearch, cardDetailSearchError: {}, cardDetailSuggestionsList: {},
+    catalogSearch: undefined, catalogSearchTimer: undefined, catalogSearchSubmission: 0,
+    cardDetailRequestId: 0, pageFromHash, cardNameSuggestions, findCardsByName,
+    invoke(command, { search: query }) {
+      calls.push([command, query]);
+      return Promise.resolve([card]);
+    },
+    replaceSuggestions(_list, values) { suggestions = values; },
+    showCardDetail(item) { opened = item; },
+  });
+  handlers.refreshDetailSuggestions();
+  await timer();
+  assert.deepEqual(suggestions, ["Wurm"]);
+  await handlers.submitCardDetailSearch({ preventDefault() {} });
+  assert.deepEqual(calls, [["search_card_catalog", "wur"]]);
+  assert.deepEqual({ ...opened }, { ...card, catalogOnly: true, quantity: 0 });
+});
+
 test("shows one Wurm detail with separate quantities, rules and galleries", () => {
   const script = readFileSync(new URL("./app.js", import.meta.url), "utf8");
   const render = script.slice(
@@ -302,7 +335,8 @@ test("shows one Wurm detail with separate quantities, rules and galleries", () =
     return { fields, querySelector: (selector) => fields[selector], setAttribute() {} };
   };
   runInNewContext(render + "\nshowCardDetail(small);", {
-    small, findCardsByName, groupCardPrintings, groupCardVariants, displayedCardName,
+    small: { ...small, catalogOnly: true, quantity: 0 },
+    deckCardKey, findCardsByName, groupCardPrintings, groupCardVariants, displayedCardName,
     searchableCards: [large, small],
     cardDetailTitle: title, cardDetailSearch: {}, cardDetailSearchError: {},
     cardDetailContent: { append: (...blocks) => displayed.push(...blocks) },

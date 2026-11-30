@@ -57,7 +57,7 @@ export function filterCollectionCards(cards, filters = {}) {
   const stats = Object.entries({ manaValue, power, toughness, loyalty })
     .map(([key, value]) => [key, statFilter(value)]).filter(([, matches]) => matches);
   return cards.filter((card) => {
-    if (nameTerm && !cardNameMatchRank(card, nameTerm)) return false;
+    if (nameTerm && (!card.uuid || !cardNameMatchRank(card, nameTerm))) return false;
     if (rarity && card.rarity !== rarity) return false;
     if (colors.length) {
       if (!card.uuid) return false;

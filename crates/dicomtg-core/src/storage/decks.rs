@@ -107,17 +107,18 @@ const INDEXED_DECK_CANDIDATES: &str = "
 
 const DECK_CANDIDATES: &str = "
     WITH matches(name, match_position) AS (
-        SELECT card_name, MIN(instr(search_name, ?3))
+        SELECT card_name, MIN(CASE WHEN ?4 AND search_name = ?3 THEN 0 ELSE instr(search_name, ?3) END)
         FROM localized_card_names WHERE instr(search_name, ?3) > 0 GROUP BY card_name
         UNION ALL
-        SELECT name, instr(lower(name), ?1) FROM catalog_cards
+        SELECT name, CASE WHEN ?4 AND lower(name) = ?1 THEN 0 ELSE instr(lower(name), ?1) END
+        FROM catalog_cards
         WHERE instr(lower(name), ?1) > 0 GROUP BY name COLLATE NOCASE
     ), ranked AS (
         SELECT name, MIN(match_position) AS match_position FROM matches GROUP BY name COLLATE NOCASE
     ), candidates AS (
         SELECT MIN(card.uuid) AS uuid, NULL AS requested_name, ranked.match_position
         FROM ranked CROSS JOIN catalog_cards card ON card.name COLLATE NOCASE = ranked.name
-        WHERE card.rarity <> 'token'
+        WHERE (?4 OR card.rarity <> 'token')
           AND (NOT ?2 OR (instr(card.type_line, 'Legendary') > 0
                          AND instr(card.type_line, 'Creature') > 0)
                    OR instr(lower(card.rules_text), 'can be your commander') > 0)
@@ -334,10 +335,30 @@ impl CollectionStore {
                 let translated_pattern = substring_pattern(&encoded[1..encoded.len() - 1]);
                 stmt.query_map(params![english, commander, localized, substring_pattern(&english), translated_pattern], read_card)?
             } else {
-                stmt.query_map(params![english, commander, localized], read_card)?
+                stmt.query_map(params![english, commander, localized, false], read_card)?
             };
             rows.collect::<Result<Vec<_>, _>>()?
         };
+        self.add_deck_card_localizations(&mut cards)?;
+        transaction.commit()?;
+        Ok(cards)
+    }
+
+    pub fn find_catalog_cards(&self, search: &str) -> Result<Vec<DeckCardInfo>, StorageError> {
+        let search = search.trim();
+        if search.is_empty() {
+            return Ok(Vec::new());
+        }
+        let transaction = self.connection.unchecked_transaction()?;
+        let mut cards = transaction
+            .prepare_cached(&format!(
+                "{DECK_CANDIDATES} {CARD_DETAILS} ORDER BY candidates.match_position, card.name COLLATE NOCASE",
+            ))?
+            .query_map(
+                params![search.to_lowercase(), false, localized_search_name(search), true],
+                read_card,
+            )?
+            .collect::<Result<Vec<_>, _>>()?;
         self.add_deck_card_localizations(&mut cards)?;
         transaction.commit()?;
         Ok(cards)

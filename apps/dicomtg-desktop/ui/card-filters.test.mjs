@@ -8,6 +8,12 @@ const artifact = { name: "Artefact", uuid: "a", colors: [] };
 const unresolved = { name: "Non appariée", colors: [] };
 const cards = [black, mixed, artifact, unresolved];
 
+test("keeps unverified imports out of the card name search", () => {
+  assert.deepEqual(filterCollectionCards(cards, { name: "non appariée" }), []);
+  assert.deepEqual(filterCollectionCards(cards, { name: "black" }), [black]);
+  assert.ok(filterCollectionCards(cards).includes(unresolved));
+});
+
 test("distinguishes colorless, inclusive, exact and at-most color matches", () => {
   assert.deepEqual(filterCollectionCards(cards, { colors: ["C"] }), [artifact]);
   assert.deepEqual(filterCollectionCards(cards, { colors: ["B"] }), [black, mixed]);
@@ -19,7 +25,7 @@ test("distinguishes colorless, inclusive, exact and at-most color matches", () =
 
 test("combines text, type, subtype, supertypes, mana, statistics and format", () => {
   const card = {
-    name: "Légende", rulesText: "Target player draws a card.", types: ["Planeswalker"],
+    name: "Légende", uuid: "legend", rulesText: "Target player draws a card.", types: ["Planeswalker"],
     typeLine: "Legendary Planeswalker — Test", subtypes: ["Time Lord"],
     manaCost: "{2}{B}", manaValue: 3, power: "*", toughness: "4", loyalty: "3", legalFormats: 1,
   };

@@ -718,6 +718,14 @@ pub async fn search_deck_cards(
 }
 
 #[tauri::command]
+pub async fn search_card_catalog(
+    state: State<'_, AppState>,
+    search: String,
+) -> Result<Vec<DeckCardInfo>, String> {
+    read_deck_data(&state, move |store| store.find_catalog_cards(&search)).await
+}
+
+#[tauri::command]
 pub async fn load_game_localizations(
     state: State<'_, AppState>,
     names: Vec<String>,

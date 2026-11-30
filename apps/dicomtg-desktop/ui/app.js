@@ -234,6 +234,9 @@ const PREVIEW_FOCUS_DELAY_MS = 150;
 let cardPreviewTimer;
 let cardPreviewTarget;
 let cardDetailRequestId = 0;
+let catalogSearchTimer;
+let catalogSearch;
+let catalogSearchSubmission = 0;
 let openedCardDetail;
 let cardDetailLanguageDirty = false;
 const alternatePrintedTextRequests = new Map();
@@ -368,15 +371,68 @@ function replaceSuggestions(list, values) {
 function refreshNameSuggestions() {
   replaceSuggestions(
     cardNameSuggestionsList,
-    cardNameSuggestions(searchableCards, collectionSearch.value),
+    cardNameSuggestions(searchableCards.filter((card) => card.uuid), collectionSearch.value),
   );
 }
 
+function searchCardCatalog(search) {
+  if (catalogSearch?.search !== search) {
+    const request = { search, results: invoke("search_card_catalog", { search }) };
+    catalogSearch = request;
+    request.results.catch(() => {
+      if (catalogSearch === request) catalogSearch = undefined;
+    });
+  }
+  return catalogSearch;
+}
+
 function refreshDetailSuggestions() {
-  replaceSuggestions(
-    cardDetailSuggestionsList,
-    cardNameSuggestions(searchableCards, cardDetailSearch.value),
-  );
+  window.clearTimeout(catalogSearchTimer);
+  const search = cardDetailSearch.value.trim();
+  if (catalogSearch?.search !== search) replaceSuggestions(cardDetailSuggestionsList, []);
+  if (!invoke || [...search].length < 2) return;
+
+  catalogSearchTimer = window.setTimeout(async () => {
+    const request = searchCardCatalog(search);
+    try {
+      const cards = await request.results;
+      if (catalogSearch === request && cardDetailSearch.value.trim() === search
+        && pageFromHash(window.location.hash) === "card") {
+        replaceSuggestions(cardDetailSuggestionsList, cardNameSuggestions(cards, search));
+      }
+    } catch {
+      // The form reports search errors when submitted.
+    }
+  }, 150);
+}
+
+async function submitCardDetailSearch(event) {
+  event.preventDefault();
+  window.clearTimeout(catalogSearchTimer);
+  const search = cardDetailSearch.value.trim();
+  if (!invoke || !search) return;
+  const submission = ++catalogSearchSubmission;
+  const detailId = cardDetailRequestId;
+  const isCurrent = () => submission === catalogSearchSubmission && detailId === cardDetailRequestId
+    && search === cardDetailSearch.value.trim() && pageFromHash(window.location.hash) === "card";
+  cardDetailSearchError.hidden = true;
+
+  let message = "Aucune carte trouvée.";
+  try {
+    const cards = await searchCardCatalog(search).results;
+    if (!isCurrent()) return;
+    const card = findCardsByName(cards, search)[0] ?? cards[0];
+    if (card) {
+      showCardDetail({ ...card, catalogOnly: true, quantity: 0 });
+      return;
+    }
+  } catch {
+    message = "Impossible de rechercher dans le catalogue Magic.";
+  }
+  if (isCurrent()) {
+    setUiText(cardDetailSearchError, message);
+    cardDetailSearchError.hidden = false;
+  }
 }
 
 function refreshCardFilterOptions() {
@@ -398,6 +454,7 @@ function refreshCardFilterOptions() {
 }
 
 function invalidateCardSearchControls() {
+  catalogSearch = undefined;
   if (document.activeElement === collectionSearch) refreshNameSuggestions();
   if (document.activeElement === cardDetailSearch) refreshDetailSuggestions();
   cardFilterOptionsDirty = true;
@@ -2282,20 +2339,12 @@ cardFiltersAdvanced.addEventListener("toggle", refreshCardFilterOptions);
 collectionSearch.addEventListener("input", refreshNameSuggestions);
 collectionSearch.addEventListener("focus", refreshNameSuggestions);
 cardDetailSearch.addEventListener("input", () => {
+  catalogSearchSubmission++;
   cardDetailSearchError.hidden = true;
   refreshDetailSuggestions();
 });
 cardDetailSearch.addEventListener("focus", refreshDetailSuggestions);
-cardDetailSearchForm.addEventListener("submit", (event) => {
-  event.preventDefault();
-  const cards = findCardsByName(searchableCards, cardDetailSearch.value);
-  if (cards.length === 0) {
-    setUiText(cardDetailSearchError, "Aucune carte de la collection ne correspond à cette recherche.");
-    cardDetailSearchError.hidden = false;
-    return;
-  }
-  showCardDetail(cards[0]);
-});
+cardDetailSearchForm.addEventListener("submit", submitCardDetailSearch);
 
 resetOverviewChartFilters.addEventListener("click", () => {
   overviewChartFilters.colors = [];

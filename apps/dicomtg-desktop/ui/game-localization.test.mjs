@@ -8,8 +8,8 @@ import { displayedCardName, setCardLanguage, setGameLocalizations } from "./game
 import { sortCards } from "./sorting.js";
 
 test("language changes the displayed labels, while searches accept every available name", () => {
-  const abrade = { name: "Abrade", setCode: "AKH" };
-  const birds = { name: "Birds of Paradise", setCode: "RAV" };
+  const abrade = { name: "Abrade", setCode: "AKH", uuid: "abrade" };
+  const birds = { name: "Birds of Paradise", setCode: "RAV", uuid: "birds" };
   const secondPrinting = { ...birds, setCode: "DMR" };
   const cards = [abrade, birds, secondPrinting];
   setGameLocalizations({

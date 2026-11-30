@@ -239,6 +239,9 @@ mod tests {
         let result = serde_json::to_value(&results[0])?;
         assert_eq!(result["name"], "Admonition Angel");
         assert_eq!(result["localizedNames"]["fr"][0], "Ange d’admonition");
+        let catalog_results = serde_json::to_value(store.find_catalog_cards("ange d'admonition")?)?;
+        assert_eq!(catalog_results[0]["name"], "Admonition Angel");
+        assert_eq!(catalog_results[0]["localizedNames"]["fr"][0], "Ange d’admonition");
         assert_eq!(store.localized_set_names()?, sets);
         let state = store.game_localization_refresh_state()?;
         assert_eq!(state.updated_at, Some(42));
