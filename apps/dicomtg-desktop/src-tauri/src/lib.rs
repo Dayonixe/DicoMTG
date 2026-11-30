@@ -52,6 +52,7 @@ pub fn run() -> Result<(), tauri::Error> {
             commands::delete_deck,
             commands::check_deck_legalities,
             commands::load_card_edhrec_stats,
+            commands::load_card_collection_quantities,
             commands::load_image_cache_stats,
             commands::clear_image_cache,
             updater::app_update_status,

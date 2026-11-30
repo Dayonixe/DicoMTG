@@ -57,7 +57,10 @@ pub use price_update::{
     PriceUpdateError, PriceUpdateSummary, initialize_set_release_dates, install_cardmarket_data,
     install_cardmarket_price_guide, update_prices_from_cardmarket,
 };
-pub use storage::{CardEdhrecStats, CollectionStore, StorageError, StoredCollection};
+pub use storage::{
+    CardCollectionLookup, CardEdhrecStats, CollectionQuantity, CollectionStore, StorageError,
+    StoredCollection,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PrintingKey {

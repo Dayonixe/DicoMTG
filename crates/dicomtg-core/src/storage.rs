@@ -9,6 +9,7 @@ use std::{
 };
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
 
 pub(crate) mod decks;
 pub(crate) mod game_localization;
@@ -127,6 +128,19 @@ impl StoredCollection {
     pub fn drive_url(&self) -> Option<&str> {
         self.drive_url.as_deref()
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CardCollectionLookup {
+    pub uuids: Vec<String>,
+    pub unresolved_names: Vec<String>,
+}
+
+#[derive(Serialize)]
+pub struct CollectionQuantity {
+    pub name: String,
+    pub quantity: u64,
 }
 
 pub struct CollectionStore {
@@ -373,6 +387,41 @@ impl CollectionStore {
             });
         }
         Ok(collections)
+    }
+
+    pub fn card_collection_quantities(
+        &self,
+        variants: &[CardCollectionLookup],
+    ) -> Result<Vec<Vec<CollectionQuantity>>, StorageError> {
+        let transaction = self.connection.unchecked_transaction()?;
+        let mut statement = transaction.prepare_cached(
+            "WITH counts AS (
+                SELECT c.name, c.id,
+                    COALESCE((SELECT SUM(item.quantity) FROM collection_items item
+                              WHERE item.collection_id = c.id
+                                AND item.uuid IN (SELECT value FROM json_each(?1))), 0)
+                  + COALESCE((SELECT SUM(item.quantity) FROM unresolved_cards item
+                              WHERE item.collection_id = c.id
+                                AND item.name IN (SELECT value FROM json_each(?2))), 0)
+                    AS quantity
+                FROM collections c WHERE c.selected = 1
+             )
+             SELECT name, quantity FROM counts WHERE quantity > 0 ORDER BY id",
+        )?;
+        let encode = |values: &[String]| {
+            serde_json::to_string(values).map_err(|error| StorageError::InvalidData(error.to_string()))
+        };
+        let mut quantities = Vec::with_capacity(variants.len());
+        for variant in variants {
+            let rows = statement.query_map(
+                params![encode(&variant.uuids)?, encode(&variant.unresolved_names)?],
+                |row| Ok(CollectionQuantity { name: row.get(0)?, quantity: row.get(1)? }),
+            )?;
+            quantities.push(rows.collect::<Result<Vec<_>, _>>()?);
+        }
+        drop(statement);
+        transaction.commit()?;
+        Ok(quantities)
     }
 
     pub fn load_collection_by_id(

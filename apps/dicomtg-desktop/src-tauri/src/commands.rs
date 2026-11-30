@@ -9,6 +9,7 @@ use std::{
 };
 
 use dicomtg_core::{
+    CardCollectionLookup, CollectionQuantity,
     CardImageCache, CardImageCacheStats, CardImageFace, CardImageSize, CardLegalities,
     CollectionItemStatus, CollectionListItem, CollectionQuery, CollectionSnapshot,
     CollectionStore, DistributionEntry,
@@ -1042,6 +1043,14 @@ pub async fn load_card_image_bytes(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn load_card_collection_quantities(
+    state: State<'_, AppState>,
+    variants: Vec<CardCollectionLookup>,
+) -> Result<Vec<Vec<CollectionQuantity>>, String> {
+    read_deck_data(&state, move |store| store.card_collection_quantities(&variants)).await
 }
 
 #[derive(Serialize)]

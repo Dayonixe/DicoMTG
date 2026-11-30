@@ -337,6 +337,7 @@ test("shows one Wurm detail with separate quantities, rules and galleries", () =
   runInNewContext(render + "\nshowCardDetail(small);", {
     small: { ...small, catalogOnly: true, quantity: 0 },
     deckCardKey, findCardsByName, groupCardPrintings, groupCardVariants, displayedCardName,
+    invoke: undefined,
     searchableCards: [large, small],
     cardDetailTitle: title, cardDetailSearch: {}, cardDetailSearchError: {},
     cardDetailContent: { append: (...blocks) => displayed.push(...blocks) },
@@ -358,6 +359,40 @@ test("shows one Wurm detail with separate quantities, rules and galleries", () =
     fields[".card-detail-rules p"].textContent,
     fields[".card-detail-printings"],
   ]), [["Jeton 5/5", "2", "", ["large"]], ["Jeton 3/3 · Lifelink", "1", "Lifelink", ["small"]]]);
+});
+
+test("keeps the collection breakdown separate from the owned total", async () => {
+  const script = readFileSync(new URL("./app.js", import.meta.url), "utf8");
+  const code = script.slice(
+    script.indexOf("async function loadCardCollectionQuantities("),
+    script.indexOf("function showCardDetail("),
+  );
+  const node = () => ({ children: [], append(...children) { this.children.push(...children); } });
+  const owned = node();
+  const unowned = node();
+  const load = runInNewContext(code + "\nloadCardCollectionQuantities;", {
+    cardDetailRequestId: 2, formatCount: String, document: { createElement: node },
+    async invoke(command, { variants }) {
+      assert.equal(command, "load_card_collection_quantities");
+      assert.equal(variants[0].uuids.join(","), "abrade,other-printing");
+      return [[{ name: "Ma collection", quantity: 3 }, { name: "Une amie", quantity: 2 }], []];
+    },
+  });
+  const variants = [
+    { cards: [{ uuid: "abrade" }, { uuid: "abrade" }, { uuid: "other-printing" }] },
+    { cards: [{ uuid: "catalog-only" }] },
+  ];
+  const details = [{ quantity: 5, quantityBlock: owned }, { quantity: 0, quantityBlock: unowned }];
+
+  await load(variants, details, 1);
+  assert.equal(owned.children.length, 0);
+  await load(variants, details, 2);
+  const [breakdown] = owned.children;
+  assert.equal(breakdown.className, "card-detail-collection-breakdown");
+  assert.deepEqual(breakdown.children[0].children.map(({ children }) => children.map(({ textContent }) => textContent)), [
+    ["Ma collection", "3"], ["Une amie", "2"],
+  ]);
+  assert.equal(unowned.children.length, 0);
 });
 
 test("keeps the rules panel text-only and prefers French rules to received English text", async () => {

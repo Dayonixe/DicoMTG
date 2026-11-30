@@ -598,8 +598,9 @@ function appendCell(row, value, className) {
   row.append(cell);
 }
 
-function appendDetailFact(facts, label, value) {
+function appendDetailFact(facts, label, value, className) {
   const fact = document.createElement("div");
+  if (className) fact.className = className;
   const term = document.createElement("dt");
   const description = document.createElement("dd");
   setUiText(term, label);
@@ -607,6 +608,7 @@ function appendDetailFact(facts, label, value) {
   else description.textContent = value;
   fact.append(term, description);
   facts.append(fact);
+  return fact;
 }
 
 function createManaSymbolText(value, fallback = t("Indisponible")) {
@@ -1059,11 +1061,8 @@ function renderCardDetailVariant({ kind, cards }, showHeading) {
   const rarities = [
     ...new Set(cards.map((card) => card.rarity).filter(Boolean)),
   ].map((rarity) => distributionLabel("rarities", rarity));
+  const quantity = cards.reduce((total, card) => total + card.quantity, 0);
   const facts = [
-    [
-      "Quantité possédée",
-      formatCount(cards.reduce((total, card) => total + card.quantity, 0)),
-    ],
     ["Rareté", formatList(rarities)],
     ["Valeur de mana", formatOptionalText(representative.manaValue)],
     ["Coût de mana", createManaSymbolText(representative.manaCost)],
@@ -1078,6 +1077,7 @@ function renderCardDetailVariant({ kind, cards }, showHeading) {
     ["Endurance", formatOptionalText(representative.toughness)],
   ];
   const factsList = block.querySelector(".card-detail-grid");
+  const quantityBlock = appendDetailFact(factsList, "Quantité possédée", formatCount(quantity), "card-detail-quantity");
   for (const [label, value] of facts) appendDetailFact(factsList, label, value);
   const rules = block.querySelector(".card-detail-rules p");
   setManaSymbolText(rules, formatOptionalText(representative.rulesText));
@@ -1089,6 +1089,8 @@ function renderCardDetailVariant({ kind, cards }, showHeading) {
   }
   return {
     block,
+    quantity,
+    quantityBlock,
     rules,
     legalities: block.querySelector(".card-legality-list"),
     relatedTokens: block.querySelector("[data-related-tokens]"),
@@ -1098,6 +1100,42 @@ function renderCardDetailVariant({ kind, cards }, showHeading) {
   };
 }
 
+async function loadCardCollectionQuantities(variants, details, requestId) {
+  if (!invoke || !details.some(({ quantity }) => quantity > 0)) return;
+  try {
+    const counts = await invoke("load_card_collection_quantities", {
+      variants: variants.map(({ cards }) => ({
+        uuids: [...new Set(cards.flatMap(({ uuid }) => uuid ? [uuid] : []))],
+        unresolvedNames: [...new Set(cards.flatMap(({ uuid, name }) => uuid ? [] : [name]))],
+      })),
+    });
+    if (requestId !== cardDetailRequestId) return;
+
+    for (const [index, { quantity, quantityBlock }] of details.entries()) {
+      const collections = counts[index];
+      if (quantity === 0 || collections.reduce((total, entry) => total + entry.quantity, 0) !== quantity) continue;
+      const list = document.createElement("ul");
+      list.className = "card-detail-collection-quantities";
+      for (const { name, quantity } of collections) {
+        const row = document.createElement("li");
+        const label = document.createElement("span");
+        label.textContent = name;
+        label.title = name;
+        const amount = document.createElement("span");
+        amount.textContent = formatCount(quantity);
+        row.append(label, amount);
+        list.append(row);
+      }
+      const breakdown = document.createElement("dd");
+      breakdown.className = "card-detail-collection-breakdown";
+      breakdown.append(list);
+      quantityBlock.append(breakdown);
+    }
+  } catch {
+    // Keep the total visible when the per-collection lookup is unavailable.
+  }
+}
+
 function showCardDetail(item, navigate = true) {
   hideCardPreview();
   openedCardDetail = item;
@@ -1105,7 +1143,9 @@ function showCardDetail(item, navigate = true) {
   const matchingCards = item.catalogOnly
     ? searchableCards.filter((card) => card.uuid && deckCardKey(card.name) === deckCardKey(item.name))
     : findCardsByName(searchableCards, item.name);
-  const cards = matchingCards.length > 0 ? matchingCards : [item];
+  const cards = matchingCards.length > 0
+    ? matchingCards
+    : [{ ...item, quantity: 0, catalogOnly: !!item.uuid }];
   const representative = cards.find((card) => card.uuid) ?? cards[0];
   const requestId = ++cardDetailRequestId;
   const visibleName = displayedCardName(representative);
@@ -1117,6 +1157,7 @@ function showCardDetail(item, navigate = true) {
   const variants = groupCardVariants(cards);
   const details = variants.map((variant) => renderCardDetailVariant(variant, variants.length > 1));
   cardDetailContent.append(...details.map(({ block }) => block));
+  void loadCardCollectionQuantities(variants, details, requestId);
   refreshCardDetailEdhrecStats = () => {
     for (const detail of details) void loadCardEdhrecStats(detail, requestId);
   };

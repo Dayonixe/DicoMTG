@@ -7,8 +7,8 @@ use std::{
 };
 
 use dicomtg_core::{
-    CardCandidate, CardFinish, CollectionSnapshot, CollectionStore, build_collection,
-    import_dragonshield_csv,
+    CardCandidate, CardCollectionLookup, CardFinish, CollectionSnapshot, CollectionStore,
+    build_collection, import_dragonshield_csv,
 };
 
 #[test]
@@ -17,6 +17,48 @@ fn col_009_new_store_starts_without_collection() -> Result<(), Box<dyn Error>> {
 
     assert!(store.collections()?.is_empty());
     assert!(store.load_collection()?.items().is_empty());
+    Ok(())
+}
+
+#[test]
+fn reports_card_quantities_only_in_selected_collections_with_copies() -> Result<(), Box<dyn Error>> {
+    let mut store = CollectionStore::in_memory()?;
+    let first = import_dragonshield_csv(concat!(
+        "Quantity,Card Name,Set Code,Card Number,Printing\n",
+        "2,Abrade,DOM,117,Normal\n",
+        "1,Abrade,DOM,117,Foil\n",
+        "4,Abrade,TST,12,Normal\n",
+    ).as_bytes())?;
+    let printing = CardCandidate::new("abrade", "Abrade", "DOM", "117");
+    store.create_collection("Ma collection", &build_collection(first, &[printing])?)?;
+    let friend = matched_collection_with_quantity("abrade-other", "Abrade", "HOU", "83", 5)?;
+    store.create_collection("Une amie", &friend)?;
+    store.create_collection("Autres cartes", &matched_collection("opt", "Opt", "DOM", "60")?)?;
+    let hidden = store.create_collection("Masquée", &friend)?;
+    store.set_collection_selected(hidden, false)?;
+
+    let quantities = store.card_collection_quantities(&[
+        CardCollectionLookup {
+            uuids: ["abrade", "abrade-other", "abrade"].map(str::to_owned).into(),
+            unresolved_names: vec![],
+        },
+        CardCollectionLookup {
+            uuids: vec![],
+            unresolved_names: vec!["Abrade".into()],
+        },
+        CardCollectionLookup {
+            uuids: vec!["unowned".into()],
+            unresolved_names: vec![],
+        },
+    ])?;
+    let names_and_counts = quantities.iter().map(|variant| {
+        variant.iter().map(|entry| (entry.name.as_str(), entry.quantity)).collect::<Vec<_>>()
+    }).collect::<Vec<_>>();
+    assert_eq!(names_and_counts, [
+        vec![("Ma collection", 3), ("Une amie", 5)],
+        vec![("Ma collection", 4)],
+        vec![],
+    ]);
     Ok(())
 }
 

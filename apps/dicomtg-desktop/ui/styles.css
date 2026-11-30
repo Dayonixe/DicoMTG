@@ -2221,6 +2221,57 @@ tbody tr:last-child td {
   font-size: 0.9rem;
 }
 
+.card-detail-quantity:has(> .card-detail-collection-breakdown) {
+  display: grid;
+  grid-template-columns: fit-content(45%) minmax(0, 1fr);
+  column-gap: 0.75rem;
+  align-content: start;
+}
+
+.card-detail-quantity > dt,
+.card-detail-quantity > dd:first-of-type {
+  grid-column: 1;
+}
+
+.card-detail-quantity > .card-detail-collection-breakdown {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  justify-self: end;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.card-detail-collection-quantities {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.card-detail-collection-quantities li {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.card-detail-collection-quantities li > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card-detail-collection-quantities li > span:last-child {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
 .card-edhrec-gauges {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
