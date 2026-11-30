@@ -44,15 +44,24 @@ test("prioritizes personal copies and reports the other decks only when copies r
 });
 
 test("favors shared mechanics once a deck has cards and reports bans without filtering the deck", () => {
-  const card = (name, rulesText) => ({ name, rulesText, typeLine: "Creature", manaValue: 2, colors: ["R"] });
+  const card = (name, rulesText) => ({
+    name, rulesText, typeLine: "Creature", manaValue: 2, colors: ["R"], colorIdentity: ["R"],
+  });
   const maker = card("Token Maker", "Create a token.");
   const match = card("Z Token Reward", "Your tokens have haste.");
   const unrelated = card("A Creature", "First strike");
   const info = new Map([maker, match, unrelated].map((entry) => [entry.name.toLowerCase(), entry]));
   const deck = { format: "standard", colors: ["R"], cards: [] };
-  assert.equal(recommendCards(deck, [match, unrelated], info, () => 1)[0].name, unrelated.name);
-  deck.cards.push({ name: maker.name, quantity: 1, board: "main" });
+  const forest = { name: "Forest", colors: [], colorIdentity: ["G"], typeLine: "Basic Land" };
+  assert.deepEqual(recommendCards(deck, [forest, match, unrelated], info, () => 1), []);
+  deck.cards.push({ name: unrelated.name, quantity: 1, board: "sideboard" });
+  assert.deepEqual(recommendCards(deck, [forest, match, unrelated], info, () => 1), []);
+  deck.colors = [];
+  deck.cards = [{ name: maker.name, quantity: 1, board: "main" }];
   assert.equal(recommendCards(deck, [match, unrelated], info, () => 1)[0].name, match.name);
+  assert.deepEqual(deck.colors, []);
+  deck.colors = ["U"];
+  assert.deepEqual(recommendCards(deck, [match, unrelated], info, () => 1), []);
   assert.deepEqual(deckWarnings(deck, deck.cards[0], maker, info, { standard: "banned" }, 1).warnings, [
     "Bannie dans ce format",
   ]);

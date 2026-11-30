@@ -9,7 +9,7 @@ import {
 } from "./charts.js";
 import { cardNameSuggestions, findCardsByName, groupCardPrintings, groupCardVariants } from "./card-search.js";
 import { cardsTableCsv } from "./csv-export.js";
-import { deckCardKey } from "./deck-assistant.js";
+import { deckCardKey, deckStats } from "./deck-assistant.js";
 import { cardLanguage, displayedCardName, displayedSetName, setGameLocalizations } from "./game-localization.js";
 import { countText, setUiAttribute, setUiText, t } from "./interface-language.js";
 import { PAGE_IDS, pageFromHash } from "./navigation.js";
@@ -38,6 +38,34 @@ test("resolves known hashes and falls back safely to the overview", () => {
   assert.equal(pageFromHash("#deck"), "deck");
   assert.equal(pageFromHash(""), "overview");
   assert.equal(pageFromHash("#unknown"), "overview");
+});
+
+test("shows deck suggestions only while the main deck or commander has a card", () => {
+  const script = readFileSync(new URL("./deck-workspace.js", import.meta.url), "utf8");
+  const source = script.slice(script.indexOf("  function renderRecommendations("), script.indexOf("  function updateSearchLabel("));
+  const section = { hidden: true };
+  const target = { replaceChildren(...items) { this.items = items; } };
+  const draft = { format: "standard", colors: [], cards: [] };
+  let inventoryReads = 0;
+  const render = runInNewContext(source + "\nrenderRecommendations;", {
+    controls: { "deck-recommendations-section": section, "deck-recommendations": target },
+    draft, deckStats, info: new Map(), workspace: { candidates: [] }, legalities: new Map(),
+    draftInventory: () => { inventoryReads++; return () => ({ available: 1 }); },
+    recommendCards: () => ["Abrade"],
+    renderChoices: (node, cards) => node.replaceChildren(...cards),
+  });
+  render();
+  assert.equal(section.hidden, true);
+  assert.equal(inventoryReads, 0);
+  draft.cards.push({ name: "Lightning Bolt", quantity: 1, board: "main" });
+  render();
+  assert.equal(section.hidden, false);
+  assert.deepEqual(target.items, ["Abrade"]);
+  draft.cards.pop();
+  render();
+  assert.equal(section.hidden, true);
+  assert.deepEqual(target.items, []);
+  assert.equal(inventoryReads, 1);
 });
 
 test("previews pasted decklists and keeps the CSV deck picker and replacement flow", async () => {

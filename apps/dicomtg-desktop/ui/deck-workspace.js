@@ -53,7 +53,8 @@ export function createDeckWorkspace(invoke, {
     "saved-decks", "deck-library", "deck-library-actions", "deck-status", "deck-error", "deck-empty",
     "deck-editor", "deck-name", "deck-format", "deck-colors", "deck-progress",
     "deck-commanders", "deck-card-list", "deck-card-search", "deck-search-label",
-    "deck-add-board", "deck-search-results", "deck-recommendations", "deck-import-file",
+    "deck-add-board", "deck-search-results", "deck-recommendations-section", "deck-recommendations",
+    "deck-import-file",
     "deck-import-dialog", "deck-import-choice", "deck-load-state", "deck-card-menu",
     "deck-quantity-dialog", "deck-quantity-add", "deck-preview-image", "deck-preview-state",
     "deck-preview-name",
@@ -744,6 +745,11 @@ export function createDeckWorkspace(invoke, {
   function renderRecommendations(getInventory = draftInventory) {
     const target = controls["deck-recommendations"];
     const stats = deckStats(draft, info);
+    controls["deck-recommendations-section"].hidden = !stats.total;
+    if (!stats.total) {
+      target.replaceChildren();
+      return;
+    }
     if (!stats.remaining) {
       target.replaceChildren(note("Objectif de taille atteint."));
       return;

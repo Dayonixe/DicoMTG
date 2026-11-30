@@ -308,8 +308,8 @@ function signals(info) {
 
 export function recommendCards(deck, candidates, info, available, legalities = new Map()) {
   const stats = deckStats(deck, info);
-  if (!stats.remaining) return [];
-  const colors = new Set(deckColors(deck, info));
+  if (!stats.total || !stats.remaining) return [];
+  const colors = new Set(deckLibraryColors(deck, info));
   const quantities = deckQuantities(deck.cards);
   const themes = new Map();
   for (const entry of deck.cards) {
