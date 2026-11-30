@@ -1,4 +1,11 @@
-use std::{error::Error, fmt, io::Read, sync::LazyLock, time::Duration};
+use std::{
+    error::Error,
+    fmt,
+    io::Read,
+    sync::{LazyLock, Mutex},
+    thread,
+    time::{Duration, Instant},
+};
 
 use serde::{Deserialize, Serialize};
 use ureq::Agent;
@@ -14,6 +21,20 @@ static SCRYFALL_AGENT: LazyLock<Agent> = LazyLock::new(|| {
             .build(),
     )
 });
+static LAST_SCRYFALL_REQUEST: Mutex<Option<Instant>> = Mutex::new(None);
+
+pub(crate) fn pace_scryfall_api() {
+    let mut last = LAST_SCRYFALL_REQUEST
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if let Some(previous) = *last {
+        let delay = Duration::from_millis(110).saturating_sub(previous.elapsed());
+        if !delay.is_zero() {
+            thread::sleep(delay);
+        }
+    }
+    *last = Some(Instant::now());
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CardLocalization {
@@ -317,6 +338,7 @@ fn deck_legality_result(target: &DeckLegalityTarget, card: &DeckLegalityPrinting
 
 fn download_deck_legalities(identifiers: &[DeckLookup<'_>]) -> Result<Vec<DeckLegalityPrinting>, CardLocalizationError> {
     let payload = serde_json::to_vec(&serde_json::json!({ "identifiers": identifiers }))?;
+    pace_scryfall_api();
     let response = SCRYFALL_AGENT
         .post("https://api.scryfall.com/cards/collection")
         .header("Content-Type", "application/json")
@@ -544,6 +566,7 @@ fn find_card_text_with(
 }
 
 fn download_json(agent: &Agent, url: &str) -> Result<Option<Vec<u8>>, CardLocalizationError> {
+    pace_scryfall_api();
     let response = match agent
         .get(url)
         .header("Accept", "application/json")

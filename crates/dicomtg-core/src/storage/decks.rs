@@ -72,62 +72,95 @@ const CARD_DETAILS: &str = "
 const DECK_SEARCH_INDEX: &str = "
     CREATE VIRTUAL TABLE IF NOT EXISTS temp.deck_search USING fts5(
         card_name UNINDEXED, english_name, translated_names, uuid UNINDEXED,
-        commander_uuid UNINDEXED, tokenize='trigram case_sensitive 1', detail='none'
+        deck_uuid UNINDEXED, commander_uuid UNINDEXED, tokenize='trigram case_sensitive 1', detail='none'
     );
     DELETE FROM temp.deck_search;
     WITH eligible AS (
-        SELECT name, MIN(uuid) AS uuid, MIN(CASE WHEN
-            (instr(type_line, 'Legendary') > 0 AND instr(type_line, 'Creature') > 0)
-            OR instr(lower(rules_text), 'can be your commander') > 0 THEN uuid END) AS commander_uuid
-        FROM catalog_cards WHERE rarity <> 'token' GROUP BY name COLLATE NOCASE
+        SELECT name, MIN(uuid) AS uuid,
+            MIN(CASE WHEN rarity <> 'token' THEN uuid END) AS deck_uuid,
+            MIN(CASE WHEN rarity <> 'token' AND (
+                (instr(type_line, 'Legendary') > 0 AND instr(type_line, 'Creature') > 0)
+                OR instr(lower(rules_text), 'can be your commander') > 0
+            ) THEN uuid END) AS commander_uuid
+        FROM catalog_cards GROUP BY name COLLATE NOCASE
     ), translated AS (
         SELECT card_name, json_group_array(search_name) AS names
         FROM localized_card_names GROUP BY card_name COLLATE NOCASE
     )
-    INSERT INTO temp.deck_search(card_name, english_name, translated_names, uuid, commander_uuid)
+    INSERT INTO temp.deck_search(card_name, english_name, translated_names, uuid, deck_uuid, commander_uuid)
     SELECT eligible.name, lower(eligible.name), COALESCE(translated.names, '[]'),
-           eligible.uuid, eligible.commander_uuid
+           eligible.uuid, eligible.deck_uuid, eligible.commander_uuid
     FROM eligible LEFT JOIN translated ON translated.card_name COLLATE NOCASE = eligible.name";
 
-const INDEXED_DECK_CANDIDATES: &str = "
+const INDEXED_CARD_CANDIDATES: &str = "
     WITH matches AS (
-        SELECT card_name, uuid, commander_uuid, instr(english_name, ?1) AS match_position
+        SELECT card_name, uuid, deck_uuid, commander_uuid,
+               CASE WHEN ?3 = 0 AND english_name = ?1 THEN 0
+                    ELSE NULLIF(instr(english_name, ?1), 0) END AS match_position
         FROM temp.deck_search WHERE english_name GLOB ?4
         UNION ALL
-        SELECT card_name, uuid, commander_uuid,
-               (SELECT MIN(NULLIF(instr(value, ?3), 0)) FROM json_each(translated_names))
+        SELECT card_name, uuid, deck_uuid, commander_uuid,
+               (SELECT MIN(CASE WHEN ?3 = 0 AND value = ?2 THEN 0
+                                ELSE NULLIF(instr(value, ?2), 0) END)
+                FROM json_each(translated_names))
         FROM temp.deck_search WHERE translated_names GLOB ?5
+    ), eligible AS (
+        SELECT card_name, CASE ?3 WHEN 0 THEN uuid WHEN 1 THEN deck_uuid ELSE commander_uuid END AS uuid,
+               match_position
+        FROM matches WHERE match_position IS NOT NULL
     ), candidates AS (
-        SELECT CASE WHEN ?2 THEN commander_uuid ELSE uuid END AS uuid, NULL AS requested_name,
-               MIN(match_position) AS match_position
-        FROM matches WHERE match_position > 0 AND (NOT ?2 OR commander_uuid IS NOT NULL)
+        SELECT uuid, NULL AS requested_name, MIN(match_position) AS match_position
+        FROM eligible WHERE uuid IS NOT NULL
         GROUP BY card_name COLLATE NOCASE
         ORDER BY match_position, card_name COLLATE NOCASE LIMIT 24
     )";
 
-const DECK_CANDIDATES: &str = "
+const CARD_NAME_MATCHES: &str = "
     WITH matches(name, match_position) AS (
-        SELECT card_name, MIN(CASE WHEN ?4 AND search_name = ?3 THEN 0 ELSE instr(search_name, ?3) END)
-        FROM localized_card_names WHERE instr(search_name, ?3) > 0 GROUP BY card_name
+        SELECT card_name, MIN(CASE WHEN ?3 AND search_name = ?2 THEN 0 ELSE instr(search_name, ?2) END)
+        FROM localized_card_names WHERE instr(search_name, ?2) > 0 GROUP BY card_name
         UNION ALL
-        SELECT name, CASE WHEN ?4 AND lower(name) = ?1 THEN 0 ELSE instr(lower(name), ?1) END
+        SELECT name, CASE WHEN ?3 AND lower(name) = ?1 THEN 0 ELSE instr(lower(name), ?1) END
         FROM catalog_cards
         WHERE instr(lower(name), ?1) > 0 GROUP BY name COLLATE NOCASE
     ), ranked AS (
         SELECT name, MIN(match_position) AS match_position FROM matches GROUP BY name COLLATE NOCASE
-    ), candidates AS (
+    )";
+
+const DECK_CANDIDATES: &str = "
+    , candidates AS (
         SELECT MIN(card.uuid) AS uuid, NULL AS requested_name, ranked.match_position
         FROM ranked CROSS JOIN catalog_cards card ON card.name COLLATE NOCASE = ranked.name
-        WHERE (?4 OR card.rarity <> 'token')
-          AND (NOT ?2 OR (instr(card.type_line, 'Legendary') > 0
+        WHERE card.rarity <> 'token'
+          AND (NOT ?4 OR (instr(card.type_line, 'Legendary') > 0
                          AND instr(card.type_line, 'Creature') > 0)
                    OR instr(lower(card.rules_text), 'can be your commander') > 0)
         GROUP BY card.name COLLATE NOCASE
         ORDER BY ranked.match_position, card.name COLLATE NOCASE LIMIT 24
     )";
 
+// Rank names before looking up their printings. Localized names can outlive a catalog entry.
+const CATALOG_CANDIDATES: &str = "
+    , selected AS (
+        SELECT ranked.name, ranked.match_position
+        FROM ranked
+        WHERE EXISTS (SELECT 1 FROM catalog_cards WHERE name COLLATE NOCASE = ranked.name)
+        ORDER BY ranked.match_position, ranked.name COLLATE NOCASE LIMIT 24
+    ), candidates AS (
+        SELECT (SELECT MIN(uuid) FROM catalog_cards WHERE name COLLATE NOCASE = selected.name) AS uuid,
+               NULL AS requested_name, selected.match_position
+        FROM selected
+    )";
+
 fn deck_search_revision(connection: &rusqlite::Connection) -> rusqlite::Result<i64> {
     connection.query_row("SELECT revision FROM deck_search_revision WHERE singleton = 1", [], |row| row.get(0))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CardSearch {
+    Catalog = 0,
+    Deck = 1,
+    Commander = 2,
 }
 
 fn substring_pattern(search: &str) -> String {
@@ -180,6 +213,13 @@ fn deck_data_error(error: serde_json::Error) -> StorageError {
 }
 
 impl CollectionStore {
+    pub fn card_search_index_current(&self) -> Result<bool, StorageError> {
+        let Some(revision) = self.deck_search_index_revision.get() else {
+            return Ok(false);
+        };
+        Ok(revision == deck_search_revision(&self.connection)?)
+    }
+
     /// Populate a connection-local index from a committed snapshot; only TEMP tables are written.
     pub fn prepare_deck_search(&self) -> Result<(), StorageError> {
         let transaction = self.connection.unchecked_transaction()?;
@@ -328,29 +368,8 @@ impl CollectionStore {
         if search.chars().count() < 2 {
             return Ok(Vec::new());
         }
-        let transaction = self.connection.unchecked_transaction()?;
-        let indexed = !search.contains('\0') && self.deck_search_index_revision.get().is_some()
-            && self.deck_search_index_revision.get() == Some(deck_search_revision(&transaction)?);
-        let candidate_query = if indexed { INDEXED_DECK_CANDIDATES } else { DECK_CANDIDATES };
-        let english = search.to_lowercase();
-        let localized = localized_search_name(search);
-        let mut cards = {
-            let mut stmt = transaction.prepare_cached(&format!(
-                "{candidate_query} {CARD_DETAILS} ORDER BY candidates.match_position, card.name COLLATE NOCASE",
-            ))?;
-            let rows = if indexed {
-                // The indexed text includes JSON escapes. Rank against the individual decoded names.
-                let encoded = serde_json::to_string(&localized).map_err(deck_data_error)?;
-                let translated_pattern = substring_pattern(&encoded[1..encoded.len() - 1]);
-                stmt.query_map(params![english, commander, localized, substring_pattern(&english), translated_pattern], read_card)?
-            } else {
-                stmt.query_map(params![english, commander, localized, false], read_card)?
-            };
-            rows.collect::<Result<Vec<_>, _>>()?
-        };
-        self.add_deck_card_localizations(&mut cards)?;
-        transaction.commit()?;
-        Ok(cards)
+        let scope = if commander { CardSearch::Commander } else { CardSearch::Deck };
+        self.find_cards_by_search(search, scope)
     }
 
     pub fn find_catalog_cards(&self, search: &str) -> Result<Vec<DeckCardInfo>, StorageError> {
@@ -358,16 +377,41 @@ impl CollectionStore {
         if search.is_empty() {
             return Ok(Vec::new());
         }
+        self.find_cards_by_search(search, CardSearch::Catalog)
+    }
+
+    fn find_cards_by_search(
+        &self,
+        search: &str,
+        scope: CardSearch,
+    ) -> Result<Vec<DeckCardInfo>, StorageError> {
         let transaction = self.connection.unchecked_transaction()?;
-        let mut cards = transaction
-            .prepare_cached(&format!(
-                "{DECK_CANDIDATES} {CARD_DETAILS} ORDER BY candidates.match_position, card.name COLLATE NOCASE",
-            ))?
-            .query_map(
-                params![search.to_lowercase(), false, localized_search_name(search), true],
-                read_card,
-            )?
-            .collect::<Result<Vec<_>, _>>()?;
+        let indexed = search.chars().take(3).count() == 3
+            && !search.contains('\0')
+            && self.card_search_index_current()?;
+        let (matches, candidate_query) = match (indexed, scope) {
+            (true, _) => ("", INDEXED_CARD_CANDIDATES),
+            (false, CardSearch::Catalog) => (CARD_NAME_MATCHES, CATALOG_CANDIDATES),
+            (false, _) => (CARD_NAME_MATCHES, DECK_CANDIDATES),
+        };
+        let english = search.to_lowercase();
+        let localized = localized_search_name(search);
+        let mut cards = {
+            let mut stmt = transaction.prepare_cached(&format!(
+                "{matches} {candidate_query} {CARD_DETAILS} ORDER BY candidates.match_position, card.name COLLATE NOCASE",
+            ))?;
+            let rows = if indexed {
+                // The indexed text includes JSON escapes. Rank against the individual decoded names.
+                let encoded = serde_json::to_string(&localized).map_err(deck_data_error)?;
+                let translated_pattern = substring_pattern(&encoded[1..encoded.len() - 1]);
+                stmt.query_map(params![english, localized, scope as u8, substring_pattern(&english), translated_pattern], read_card)?
+            } else if scope == CardSearch::Catalog {
+                stmt.query_map(params![english, localized, true], read_card)?
+            } else {
+                stmt.query_map(params![english, localized, false, scope == CardSearch::Commander], read_card)?
+            };
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
         self.add_deck_card_localizations(&mut cards)?;
         transaction.commit()?;
         Ok(cards)

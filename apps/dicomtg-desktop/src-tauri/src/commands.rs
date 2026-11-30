@@ -37,10 +37,11 @@ pub struct AppState {
     pub(crate) update_gate: crate::updater::UpdateGate,
     store: Arc<Mutex<CollectionStore>>,
     collection_writer: Arc<Mutex<CollectionStore>>,
-    deck_search_store: Arc<Mutex<Option<CollectionStore>>>,
+    card_search_store: Arc<Mutex<Option<CollectionStore>>>,
+    card_search_preparing: Arc<AtomicBool>,
     update_directory: PathBuf,
     image_cache: Arc<CardImageCache>,
-    card_localizations: Mutex<HashMap<String, CardLocalizationDto>>,
+    card_localizations: Arc<Mutex<HashMap<String, CardLocalizationDto>>>,
     reference_update_running: Arc<AtomicBool>,
     localization_update_running: Arc<AtomicBool>,
 }
@@ -56,10 +57,11 @@ impl AppState {
             update_gate: crate::updater::UpdateGate::default(),
             store: Arc::new(Mutex::new(store)),
             collection_writer: Arc::new(Mutex::new(collection_writer)),
-            deck_search_store: Arc::new(Mutex::new(None)),
+            card_search_store: Arc::new(Mutex::new(None)),
+            card_search_preparing: Arc::new(AtomicBool::new(false)),
             update_directory,
             image_cache: Arc::new(CardImageCache::new(image_directory)),
-            card_localizations: Mutex::new(HashMap::new()),
+            card_localizations: Arc::new(Mutex::new(HashMap::new())),
             reference_update_running: Arc::new(AtomicBool::new(false)),
             localization_update_running: Arc::new(AtomicBool::new(false)),
         }
@@ -645,12 +647,15 @@ async fn read_deck_data<T: Send + 'static>(
     .map_err(|error| error.to_string())?
 }
 
-#[tauri::command]
-pub async fn load_deck_workspace(state: State<'_, AppState>) -> Result<DeckWorkspace, String> {
-    let workspace = read_deck_data(&state, CollectionStore::load_deck_workspace).await?;
+fn prepare_card_search(state: &AppState) {
+    if state.card_search_preparing.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let preparing = Arc::clone(&state.card_search_preparing);
     let primary = Arc::clone(&state.store);
-    let search_store = Arc::clone(&state.deck_search_store);
+    let search_store = Arc::clone(&state.card_search_store);
     let _index_task = tauri::async_runtime::spawn_blocking(move || {
+        let _preparing = ReferenceUpdateGuard(preparing);
         let prepare = || -> Result<(), String> {
             let mut reader = search_store.lock().map_err(|error| error.to_string())?;
             if reader.is_none() {
@@ -663,9 +668,49 @@ pub async fn load_deck_workspace(state: State<'_, AppState>) -> Result<DeckWorks
             Ok(())
         };
         if let Err(error) = prepare() {
-            eprintln!("Index de recherche des decks indisponible : {error}");
+            eprintln!("Index de recherche des cartes indisponible : {error}");
         }
     });
+}
+
+async fn read_card_search<T: Send + 'static>(
+    state: &AppState,
+    indexed: bool,
+    operation: impl FnOnce(&CollectionStore) -> Result<T, dicomtg_core::StorageError> + Send + 'static,
+) -> Result<T, String> {
+    let search_store = Arc::clone(&state.card_search_store);
+    let primary = Arc::clone(&state.store);
+    let (result, prepare) = tauri::async_runtime::spawn_blocking(move || {
+        if indexed
+            && let Ok(reader) = search_store.try_lock()
+            && let Some(reader) = &*reader
+            && matches!(reader.card_search_index_current(), Ok(true))
+        {
+            return operation(reader)
+                .map(|result| (result, false))
+                .map_err(|error| error.to_string());
+        }
+        let store = primary
+            .lock()
+            .map_err(|_| "Base locale indisponible".to_owned())?
+            .open_peer()
+            .map_err(|error| error.to_string())?;
+        operation(&store)
+            .map(|result| (result, indexed))
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    if prepare {
+        prepare_card_search(state);
+    }
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn load_deck_workspace(state: State<'_, AppState>) -> Result<DeckWorkspace, String> {
+    let workspace = read_deck_data(&state, CollectionStore::load_deck_workspace).await?;
+    prepare_card_search(&state);
     Ok(workspace)
 }
 
@@ -704,18 +749,11 @@ pub async fn refresh_game_localization(
 pub async fn search_deck_cards(
     state: State<'_, AppState>, search: String, names: Vec<String>, commander: bool,
 ) -> Result<Vec<DeckCardInfo>, String> {
-    let search_store = Arc::clone(&state.deck_search_store);
-    let primary = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
-        if !search.trim().is_empty() && let Ok(reader) = search_store.try_lock()
-            && let Some(reader) = &*reader
-        {
-            return reader.find_deck_cards(&search, &names, commander).map_err(|error| error.to_string());
-        }
-        let store = primary.lock().map_err(|_| "Base locale indisponible".to_owned())?
-            .open_peer().map_err(|error| error.to_string())?;
-        store.find_deck_cards(&search, &names, commander).map_err(|error| error.to_string())
-    }).await.map_err(|error| error.to_string())?
+    let indexed = search.trim().chars().take(3).count() == 3;
+    read_card_search(&state, indexed, move |store| {
+        store.find_deck_cards(&search, &names, commander)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -723,7 +761,11 @@ pub async fn search_card_catalog(
     state: State<'_, AppState>,
     search: String,
 ) -> Result<Vec<DeckCardInfo>, String> {
-    read_deck_data(&state, move |store| store.find_catalog_cards(&search)).await
+    let indexed = search.trim().chars().take(3).count() == 3;
+    read_card_search(&state, indexed, move |store| {
+        store.find_catalog_cards(&search)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1084,22 +1126,39 @@ pub fn load_card_edhrec_stats(
     })
 }
 
-#[tauri::command(async)]
-pub fn load_card_localization(
+#[tauri::command]
+pub async fn load_card_localization(
     state: State<'_, AppState>,
     set_code: String,
     collector_number: String,
     language: Option<String>,
 ) -> Result<CardLocalizationDto, String> {
-    let language = language.as_deref().unwrap_or("fr");
+    let cache = Arc::clone(&state.card_localizations);
+    tauri::async_runtime::spawn_blocking(move || {
+        read_card_localization(
+            &cache,
+            &set_code,
+            &collector_number,
+            language.as_deref().unwrap_or("fr"),
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn read_card_localization(
+    cache: &Mutex<HashMap<String, CardLocalizationDto>>,
+    set_code: &str,
+    collector_number: &str,
+    language: &str,
+) -> Result<CardLocalizationDto, String> {
     let key = format!(
         "{}\0{}\0{}",
         set_code.trim().to_ascii_lowercase(),
         collector_number.trim(),
         language
     );
-    if let Some(localization) = state
-        .card_localizations
+    if let Some(localization) = cache
         .lock()
         .map_err(|_| "card localization cache lock is poisoned".to_owned())?
         .get(&key)
@@ -1108,7 +1167,7 @@ pub fn load_card_localization(
         return Ok(localization);
     }
 
-    let localization = fetch_card_localization(&set_code, &collector_number, language)
+    let localization = fetch_card_localization(set_code, collector_number, language)
         .map(|localization| CardLocalizationDto {
             set_name: localization.set_name().to_owned(),
             localized_text: localization.localized_text().map(str::to_owned),
@@ -1119,8 +1178,7 @@ pub fn load_card_localization(
             needs_english_token_lookup: localization.needs_english_token_lookup(),
         })
         .map_err(|error| error.to_string())?;
-    let mut cache = state
-        .card_localizations
+    let mut cache = cache
         .lock()
         .map_err(|_| "card localization cache lock is poisoned".to_owned())?;
     if cache.len() >= 512 {
@@ -1130,19 +1188,30 @@ pub fn load_card_localization(
     Ok(localization)
 }
 
-#[tauri::command(async)]
-pub fn load_card_printed_text(oracle_id: String, language: String) -> Result<Option<String>, String> {
-    find_card_text_for_language(&oracle_id, &language).map_err(|error| error.to_string())
+#[tauri::command]
+pub async fn load_card_printed_text(
+    oracle_id: String,
+    language: String,
+) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        find_card_text_for_language(&oracle_id, &language).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
-#[tauri::command(async)]
-pub fn load_card_related_tokens(
+#[tauri::command]
+pub async fn load_card_related_tokens(
     set_code: String,
     collector_number: String,
     oracle_id: String,
 ) -> Result<Vec<RelatedToken>, String> {
-    find_english_related_tokens(&set_code, &collector_number, &oracle_id)
-        .map_err(|error| error.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        find_english_related_tokens(&set_code, &collector_number, &oracle_id)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command(async)]

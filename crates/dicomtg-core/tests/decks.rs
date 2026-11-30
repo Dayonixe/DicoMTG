@@ -107,7 +107,12 @@ fn searches_magic_catalog_without_a_collection() -> Result<(), Box<dyn Error>> {
     assert_eq!(cards.as_array().unwrap().len(), 1);
     assert_eq!(cards[0]["name"], "Abrade");
     assert_eq!(cards[0]["rulesText"], "Destroy target artifact");
-    assert_eq!(store.find_catalog_cards("wurm")?.len(), 1);
+    let wurm = serde_json::to_value(store.find_catalog_cards("wurm")?)?;
+    assert_eq!(wurm.as_array().unwrap().len(), 1);
+    store.prepare_deck_search()?;
+    assert!(store.card_search_index_current()?);
+    assert_eq!(serde_json::to_value(store.find_catalog_cards("abr")?)?, cards);
+    assert_eq!(serde_json::to_value(store.find_catalog_cards("wurm")?)?, wurm);
     assert!(store.find_deck_cards("wurm", &[], false)?.is_empty());
     assert!(store.find_catalog_cards("pikachu")?.is_empty());
     assert!(store.find_catalog_cards(" ")?.is_empty());

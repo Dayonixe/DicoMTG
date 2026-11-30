@@ -1,17 +1,21 @@
 use std::{
+    collections::HashSet,
     error::Error,
     fmt, fs,
-    fs::{FileTimes, OpenOptions},
-    io::{self, Read},
+    fs::{File, FileTimes, OpenOptions},
+    io::{self, Read, Seek, Write},
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard},
+    sync::{Condvar, Mutex, MutexGuard},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use sha2::{Digest, Sha256};
 use ureq::Agent;
 
+use crate::card_localization::pace_scryfall_api;
+
 const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
+const MAX_IMAGE_DOWNLOADS: usize = 3;
 pub const CARD_IMAGE_CACHE_CAPACITY_BYTES: u64 = 250 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,10 +98,47 @@ impl From<ureq::Error> for CardImageError {
     }
 }
 
+#[derive(Default)]
+struct CacheState {
+    generation: u64,
+    usage: Option<CacheUsage>,
+}
+
+struct CacheUsage {
+    revision: u64,
+    directory_modified: SystemTime,
+    bytes: u64,
+}
+
+#[derive(Default)]
+struct ActiveDownloads {
+    paths: HashSet<PathBuf>,
+    api_active: bool,
+}
+
+struct DownloadSlot<'a> {
+    cache: &'a CardImageCache,
+    path: &'a Path,
+    api: bool,
+}
+
+impl Drop for DownloadSlot<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut downloads) = self.cache.downloads.lock() {
+            downloads.paths.remove(self.path);
+            if self.api {
+                downloads.api_active = false;
+            }
+        }
+        self.cache.download_ready.notify_all();
+    }
+}
+
 pub struct CardImageCache {
     directory: PathBuf,
-    generation: Mutex<u64>,
-    download: Mutex<()>,
+    state: Mutex<CacheState>,
+    downloads: Mutex<ActiveDownloads>,
+    download_ready: Condvar,
     agent: Agent,
 }
 
@@ -106,8 +147,9 @@ impl CardImageCache {
     pub fn new(directory: PathBuf) -> Self {
         Self {
             directory,
-            generation: Mutex::new(0),
-            download: Mutex::new(()),
+            state: Mutex::new(CacheState::default()),
+            downloads: Mutex::new(ActiveDownloads::default()),
+            download_ready: Condvar::new(),
             agent: Agent::new_with_config(
                 Agent::config_builder()
                     .https_only(true)
@@ -130,6 +172,30 @@ impl CardImageCache {
         })
     }
 
+    fn reserve_download<'a>(
+        &'a self,
+        path: &'a Path,
+        api: bool,
+    ) -> Result<DownloadSlot<'a>, CardImageError> {
+        let mut downloads = self
+            .download_ready
+            .wait_while(lock_cache(&self.downloads)?, |active| {
+                active.paths.len() >= MAX_IMAGE_DOWNLOADS
+                    || active.paths.contains(path)
+                    || (api && active.api_active)
+            })
+            .map_err(|_| io::Error::other("local image download lock is poisoned"))?;
+        downloads.paths.insert(path.to_owned());
+        if api {
+            downloads.api_active = true;
+        }
+        Ok(DownloadSlot {
+            cache: self,
+            path,
+            api,
+        })
+    }
+
     fn load_with(
         &self,
         scryfall_id: Option<&str>,
@@ -149,17 +215,18 @@ impl CardImageCache {
             face,
         );
         let generation = {
-            let generation = lock_cache(&self.generation)?;
+            let state = lock_cache(&self.state)?;
             if let Some(bytes) = read_cached_image(&path)? {
                 return Ok(bytes);
             }
-            *generation
+            state.generation
         };
 
-        // Keep cold downloads serialized while allowing cached reads and eviction to proceed.
-        let _download = lock_cache(&self.download)?;
+        // Coalesce identical downloads and keep API fallbacks serialized.
+        let _download =
+            self.reserve_download(&path, url.starts_with("https://api.scryfall.com/"))?;
         {
-            let _cache = lock_cache(&self.generation)?;
+            let _cache = lock_cache(&self.state)?;
             if let Some(bytes) = read_cached_image(&path)? {
                 return Ok(bytes);
             }
@@ -173,27 +240,36 @@ impl CardImageCache {
         }
 
         // A clear during the download must not repopulate the cache.
-        let current = lock_cache(&self.generation)?;
-        if *current == generation {
-            fs::create_dir_all(&self.directory)?;
-            fs::write(&path, &bytes)?;
-            prune_card_image_cache(
+        let mut state = lock_cache(&self.state)?;
+        if state.generation == generation {
+            store_cached_image(
                 &self.directory,
+                &path,
+                &bytes,
+                &mut state,
                 CARD_IMAGE_CACHE_CAPACITY_BYTES,
-                Some(&path),
             )?;
         }
         Ok(bytes)
     }
 
     pub fn stats(&self) -> Result<CardImageCacheStats, CardImageError> {
-        let _cache = lock_cache(&self.generation)?;
+        let _cache = lock_cache(&self.state)?;
         card_image_cache_stats(&self.directory)
     }
 
     pub fn clear(&self) -> Result<CardImageCacheStats, CardImageError> {
-        let mut generation = lock_cache(&self.generation)?;
-        *generation = generation.wrapping_add(1);
+        let mut state = lock_cache(&self.state)?;
+        state.generation = state.generation.wrapping_add(1);
+        state.usage = None;
+        let _disk = match lock_disk_cache(&self.directory) {
+            Ok(mut file) => {
+                advance_cache_revision(&mut file)?;
+                Some(file)
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
         clear_card_image_cache(&self.directory)
     }
 }
@@ -201,6 +277,71 @@ impl CardImageCache {
 fn lock_cache<T>(lock: &Mutex<T>) -> Result<MutexGuard<'_, T>, CardImageError> {
     lock.lock()
         .map_err(|_| io::Error::other("local image cache lock is poisoned").into())
+}
+
+fn lock_disk_cache(directory: &Path) -> io::Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(directory.join(".cache.lock"))?;
+    file.lock()?;
+    Ok(file)
+}
+
+// Update the revision before changing files so other processes invalidate their byte counts.
+fn advance_cache_revision(file: &mut File) -> io::Result<u64> {
+    let mut bytes = [0; 8];
+    let revision = match file.read_exact(&mut bytes) {
+        Ok(()) => u64::from_le_bytes(bytes).wrapping_add(1),
+        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => 1,
+        Err(error) => return Err(error),
+    };
+    file.rewind()?;
+    file.write_all(&revision.to_le_bytes())?;
+    Ok(revision)
+}
+
+fn store_cached_image(
+    directory: &Path,
+    path: &Path,
+    bytes: &[u8],
+    state: &mut CacheState,
+    capacity: u64,
+) -> Result<(), CardImageError> {
+    fs::create_dir_all(directory)?;
+    let mut disk = lock_disk_cache(directory)?;
+    let revision = advance_cache_revision(&mut disk)?;
+    let stamp = fs::metadata(directory)?.modified().ok();
+    let total = match state.usage.take() {
+        Some(known)
+            if known.revision.wrapping_add(1) == revision
+                && Some(known.directory_modified) == stamp =>
+        {
+            known.bytes
+        }
+        _ => card_image_cache_stats(directory)?.total_bytes(),
+    };
+    let replaced = match fs::metadata(path) {
+        Ok(metadata) => metadata.len(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
+        Err(error) => return Err(error.into()),
+    };
+    fs::write(path, bytes)?;
+    let mut total = total.saturating_sub(replaced) + bytes.len() as u64;
+    if total > capacity {
+        total = prune_card_image_cache(directory, capacity, Some(path))?;
+    }
+    state.usage = fs::metadata(directory)?
+        .modified()
+        .ok()
+        .map(|directory_modified| CacheUsage {
+            revision,
+            directory_modified,
+            bytes: total,
+        });
+    Ok(())
 }
 
 pub fn load_card_image(
@@ -288,11 +429,11 @@ fn prune_card_image_cache(
     directory: &Path,
     capacity_bytes: u64,
     protected_path: Option<&Path>,
-) -> Result<(), CardImageError> {
+) -> Result<u64, CardImageError> {
     let mut entries = cache_entries(directory)?;
     let mut total_bytes = entries.iter().map(|entry| entry.bytes).sum::<u64>();
     if total_bytes <= capacity_bytes {
-        return Ok(());
+        return Ok(total_bytes);
     }
     entries.sort_by(|left, right| {
         let left_is_protected = protected_path.is_some_and(|path| path == left.path);
@@ -309,7 +450,7 @@ fn prune_card_image_cache(
         fs::remove_file(entry.path)?;
         total_bytes = total_bytes.saturating_sub(entry.bytes);
     }
-    Ok(())
+    Ok(total_bytes)
 }
 
 fn touch_cache_file(path: &Path) -> Result<(), CardImageError> {
@@ -407,6 +548,9 @@ fn cache_path(
 }
 
 fn download_image(agent: &Agent, url: &str) -> Result<Vec<u8>, CardImageError> {
+    if url.starts_with("https://api.scryfall.com/") {
+        pace_scryfall_api();
+    }
     let response = agent.get(url).call()?;
     let mut reader = response
         .into_body()
@@ -457,8 +601,9 @@ mod tests {
     };
 
     use super::{
-        CardImageCache, CardImageError, CardImageFace, CardImageSize, cache_path,
+        CacheState, CardImageCache, CardImageError, CardImageFace, CardImageSize, cache_path,
         card_image_cache_stats, card_image_url, clear_card_image_cache, prune_card_image_cache,
+        store_cached_image,
     };
 
     const ID: &str = "5feddbd0-3d29-4428-b70d-107c1e26930d";
@@ -634,6 +779,68 @@ mod tests {
             warm.join().unwrap();
         });
         assert_eq!(cache.stats().unwrap().image_count(), 0);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn distinct_images_download_in_parallel_and_matching_requests_share_the_cache() {
+        use std::{sync::mpsc, thread};
+
+        let directory = test_directory(line!());
+        let cache = CardImageCache::new(directory.clone());
+        let size = CardImageSize::Small;
+        thread::scope(|scope| {
+            let (started, started_rx) = mpsc::channel();
+            let (release, release_rx) = mpsc::channel();
+            let (available, available_rx) = mpsc::channel();
+            let cache = &cache;
+            let front = scope.spawn(move || {
+                cache.load_with(Some(ID), "TST", "1", size, CardImageFace::Front, |_| {
+                    started.send(()).unwrap();
+                    release_rx.recv().unwrap();
+                    Ok(JPEG.to_vec())
+                })
+            });
+            started_rx.recv().unwrap();
+            let matching = scope.spawn(move || {
+                cache.load_with(Some(ID), "TST", "1", size, CardImageFace::Front, |_| {
+                    panic!("front download already in progress")
+                })
+            });
+            scope.spawn(move || {
+                let back = cache.load_with(Some(ID), "TST", "1", size, CardImageFace::Back, |_| {
+                    Ok(JPEG.to_vec())
+                });
+                available.send(back).unwrap();
+            });
+            let back = available_rx.recv_timeout(Duration::from_secs(2));
+            release.send(()).unwrap();
+            assert_eq!(back.expect("independent download").unwrap(), JPEG);
+            assert_eq!(front.join().unwrap().unwrap(), JPEG);
+            assert_eq!(matching.join().unwrap().unwrap(), JPEG);
+        });
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn independent_cache_writers_share_the_disk_limit() {
+        let directory = test_directory(line!());
+        let paths =
+            ["small-one.jpg", "small-two.jpg", "small-three.jpg"].map(|name| directory.join(name));
+        let mut first = CacheState::default();
+        let mut second = CacheState::default();
+        let capacity = 2 * JPEG.len() as u64;
+        store_cached_image(&directory, &paths[0], JPEG, &mut first, capacity).unwrap();
+        store_cached_image(&directory, &paths[1], JPEG, &mut second, capacity).unwrap();
+        write_jpeg(&paths[0], JPEG.len(), 1);
+        write_jpeg(&paths[1], JPEG.len(), 2);
+        store_cached_image(&directory, &paths[2], JPEG, &mut first, capacity).unwrap();
+        assert!(!paths[0].exists());
+        assert!(paths[1].exists() && paths[2].exists());
+        assert_eq!(
+            card_image_cache_stats(&directory).unwrap().total_bytes(),
+            capacity
+        );
         fs::remove_dir_all(directory).unwrap();
     }
 

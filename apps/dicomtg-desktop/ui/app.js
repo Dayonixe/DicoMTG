@@ -217,6 +217,7 @@ const deckColorNames = {
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const cardImageRequestIds = new WeakMap();
 const cardImageObjectUrls = new WeakMap();
+const pendingCardImages = new Map();
 const relatedTokenImages = new WeakMap();
 const relatedTokenObserver = new IntersectionObserver((entries, observer) => {
   for (const { target, isIntersecting } of entries) {
@@ -659,6 +660,21 @@ function clearCardImage(image, state) {
   state.hidden = false;
 }
 
+function loadCardImageBlob(item, size, face) {
+  const scryfallId = item.scryfallId ?? null;
+  const setCode = item.setCode ?? "";
+  const collectorNumber = item.collectorNumber ?? "";
+  const key = JSON.stringify([scryfallId, setCode, collectorNumber, size, face]);
+  let pending = pendingCardImages.get(key);
+  if (!pending) {
+    pending = invoke("load_card_image_bytes", { scryfallId, setCode, collectorNumber, size, face })
+      .then((bytes) => new Blob([bytes], { type: "image/jpeg" }))
+      .finally(() => pendingCardImages.delete(key));
+    pendingCardImages.set(key, pending);
+  }
+  return pending;
+}
+
 async function showCardImage(item, image, state, size = "normal", face = "front") {
   clearCardImage(image, state);
   const requestId = cardImageRequestIds.get(image);
@@ -676,15 +692,9 @@ async function showCardImage(item, image, state, size = "normal", face = "front"
   });
   if (invoke) {
     try {
-      const bytes = await invoke("load_card_image_bytes", {
-        scryfallId: item.scryfallId ?? null,
-        setCode: item.setCode ?? "",
-        collectorNumber: item.collectorNumber ?? "",
-        size,
-        face,
-      });
+      const blob = await loadCardImageBlob(item, size, face);
       if (!isCurrent()) return;
-      imageUrl = URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
+      imageUrl = URL.createObjectURL(blob);
       cardImageObjectUrls.set(image, imageUrl);
     } catch {
       if (!isCurrent()) return;
@@ -933,15 +943,23 @@ async function localizeCardDetail({ printings, rules, legalities, relatedTokens 
   let hasLegalities = false;
   let englishTokenCandidate;
   const seenTokenIds = new Set();
-  for (const { item, setName } of printings) {
+  const loadPrinting = ({ item }) => invoke("load_card_localization", {
+    setCode: item.setCode,
+    collectorNumber: item.collectorNumber,
+    language,
+  }).catch(() => null);
+  const concurrency = 3;
+  if (requestId !== cardDetailRequestId) return;
+  const pending = printings.slice(0, concurrency).map(loadPrinting);
+  for (const [index, { item, setName }] of printings.entries()) {
     if (requestId !== cardDetailRequestId) return;
     try {
-      const localization = await invoke("load_card_localization", {
-        setCode: item.setCode,
-        collectorNumber: item.collectorNumber,
-        language,
-      });
+      const slot = index % concurrency;
+      const localization = await pending[slot];
       if (requestId !== cardDetailRequestId) return;
+      const next = printings[index + concurrency];
+      if (next) pending[slot] = loadPrinting(next);
+      if (!localization) continue;
       setName.textContent = displayedSetName(item.setCode, localization.setName);
       if (localization.relatedTokens?.length) {
         appendRelatedTokens(relatedTokens, localization.relatedTokens, seenTokenIds);

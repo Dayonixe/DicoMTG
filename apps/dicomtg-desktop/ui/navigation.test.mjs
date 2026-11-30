@@ -148,6 +148,34 @@ test("adds cards to an open hand and replaces them when dealing again", () => {
   assert.equal(openedDetail.collectorNumber, "1a");
 });
 
+test("shares one in-flight image read and blob across duplicate cards in a hand", async () => {
+  const script = readFileSync(new URL("./app.js", import.meta.url), "utf8");
+  const code = script.slice(script.indexOf("function clearCardImage("), script.indexOf("function positionCardPreview("));
+  const blobs = new Set();
+  const calls = [];
+  let finishRead;
+  const bytes = new Promise((resolve) => { finishRead = resolve; });
+  const showImage = runInNewContext(code + "\nshowCardImage;", {
+    cardImageRequestIds: new WeakMap(), cardImageObjectUrls: new WeakMap(), pendingCardImages: new Map(),
+    cardImageUrl: () => "https://example.test/image.jpg", displayedCardName,
+    Blob, URL: { createObjectURL(blob) { blobs.add(blob); return "blob:card"; } },
+    invoke(command, args) { calls.push([command, args]); return bytes; },
+  });
+  const card = { name: "Swamp", setCode: "SCD", collectorNumber: "344" };
+  const image = () => ({ removeAttribute() {}, setAttribute() {}, getAttribute() {} });
+  const pending = Array.from({ length: 7 }, () => showImage(card, image(), {}, "normal"));
+  finishRead(new Uint8Array(64 * 1024));
+  await Promise.all(pending);
+  assert.equal(calls.length, 1);
+  assert.equal(blobs.size, 1);
+  await Promise.all([
+    showImage(card, image(), {}, "small"),
+    showImage(card, image(), {}, "normal", "back"),
+    showImage(card, image(), {}, "normal"),
+  ]);
+  assert.equal(calls.length, 4);
+});
+
 test("returns to the main-deck search after promoting an existing card to commander", () => {
   const script = readFileSync(new URL("./deck-workspace.js", import.meta.url), "utf8");
   const menuCode = script.slice(script.indexOf("  function resetCommanderSearch("), script.indexOf("  function renderCards("));
@@ -749,6 +777,40 @@ test("renders the card's format legalities and ignores stale metadata", async ()
   assert.deepEqual(formats.map(({ textContent }) => textContent), [
     "Légale", "Non légale", "Bannie", "Non légale", "Légale", "Restreinte", "Indisponible",
   ]);
+});
+
+test("prefetches card printings in a bounded window and drops stale responses", async () => {
+  const script = readFileSync(new URL("./app.js", import.meta.url), "utf8");
+  const localize = script.slice(
+    script.indexOf("function renderCardLegalities("),
+    script.indexOf("function renderEdhrecGauge("),
+  );
+  const requests = new Map();
+  const printings = ["1", "2", "3", "4", "5"].map((collectorNumber) => ({
+    item: { setCode: "TST", collectorNumber }, setName: {},
+  }));
+  const rules = {};
+  const context = {
+    cardLanguage, displayedSetName,
+    setManaSymbolText: (element, text) => { element.textContent = text; },
+    cardDetailRequestId: 1,
+    detail: { printings, rules },
+    invoke(_command, { collectorNumber }) {
+      return new Promise((resolve) => requests.set(collectorNumber, resolve));
+    },
+  };
+  const localization = runInNewContext(localize + "\nlocalizeCardDetail(detail, 1);", context);
+  assert.deepEqual([...requests.keys()], ["1", "2", "3"]);
+  requests.get("1")({ setName: "First", localizedText: "Règles" });
+  await new Promise(setImmediate);
+  assert.equal(rules.textContent, "Règles");
+  assert.deepEqual([...requests.keys()], ["1", "2", "3", "4"]);
+
+  context.cardDetailRequestId = 2;
+  for (const number of ["2", "3", "4"]) requests.get(number)({ setName: "Stale" });
+  await localization;
+  assert.equal(printings[1].setName.textContent, undefined);
+  assert.equal(requests.has("5"), false);
 });
 
 test("displays distinct linked tokens below owned printings and loads visible thumbnails", async () => {

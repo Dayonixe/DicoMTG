@@ -201,6 +201,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn catalog_search_applies_the_limit_after_excluding_missing_cards()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut store = CollectionStore::in_memory()?;
+        let catalog = import_mtgjson_cards_csv(
+            &include_bytes!("../../tests/fixtures/mtgjson_cards.csv")[..],
+        )?;
+        store.replace_catalog(&catalog)?;
+        let translations = BTreeMap::from([("fr".to_owned(), vec!["Ange".to_owned()])]);
+        let mut names = (0..25)
+            .map(|index| (format!("A absent {index:02}"), translations.clone()))
+            .collect::<BTreeMap<_, _>>();
+        names.insert("Admonition Angel".to_owned(), translations);
+        let initial = LocalizationRefreshState {
+            updated_at: Some(42),
+            ..LocalizationRefreshState::default()
+        };
+        assert!(store.replace_game_localization(Some(&names), None, 0, &initial)?);
+
+        let results = serde_json::to_value(store.find_catalog_cards("ange")?)?;
+        assert_eq!(results[0]["name"], "Admonition Angel");
+        Ok(())
+    }
+
+    #[test]
     fn finds_deck_cards_by_a_printed_name_and_keeps_the_canonical_card()
     -> Result<(), Box<dyn std::error::Error>> {
         let mut store = CollectionStore::in_memory()?;
@@ -264,18 +288,22 @@ mod tests {
         let expected = probes
             .iter()
             .map(|query| -> Result<_, Box<dyn std::error::Error>> {
-                Ok(serde_json::to_value(store.find_deck_cards(
-                    query,
-                    &[],
-                    false,
-                )?)?)
+                Ok((
+                    serde_json::to_value(store.find_deck_cards(query, &[], false)?)?,
+                    serde_json::to_value(store.find_catalog_cards(query)?)?,
+                ))
             })
             .collect::<Result<Vec<_>, _>>();
         store.prepare_deck_search()?;
-        for (query, result) in probes.into_iter().zip(expected?) {
+        for (query, (deck, catalog)) in probes.into_iter().zip(expected?) {
             assert_eq!(
                 serde_json::to_value(store.find_deck_cards(query, &[], false)?)?,
-                result,
+                deck,
+                "{query}"
+            );
+            assert_eq!(
+                serde_json::to_value(store.find_catalog_cards(query)?)?,
+                catalog,
                 "{query}"
             );
         }
@@ -286,11 +314,17 @@ mod tests {
             BTreeMap::from([("fr".into(), vec!["Ange inédit".into()])]),
         )]);
         assert!(store.replace_game_localization(Some(&names), None, prior.revision, &prior)?);
+        assert!(!store.card_search_index_current()?);
         assert!(store.find_deck_cards("inédit", &[], false)?.len() == 1);
         assert!(store.find_deck_cards("[rare]*?", &[], false)?.is_empty());
+        assert_eq!(store.find_catalog_cards("inédit")?.len(), 1);
+        assert!(store.find_catalog_cards("[rare]*?")?.is_empty());
+        store.prepare_deck_search()?;
+        assert!(store.card_search_index_current()?);
         assert_eq!(store.localized_set_names()?, sets);
 
         store.replace_catalog(&catalog)?;
+        assert!(!store.card_search_index_current()?);
         assert_eq!(store.localized_card_names(["Admonition Angel"])?, names);
         Ok(())
     }
