@@ -9,7 +9,7 @@ import {
 } from "./charts.js";
 import { cardNameSuggestions, findCardsByName, groupCardPrintings, groupCardVariants } from "./card-search.js";
 import { cardsTableCsv } from "./csv-export.js";
-import { deckCardKey, deckStats } from "./deck-assistant.js";
+import { createDeckDraw, deckCardKey, deckStats, isConsidering, moveDeckCard, resolveDeckPrinting } from "./deck-assistant.js";
 import { cardLanguage, displayedCardName, displayedSetName, setGameLocalizations } from "./game-localization.js";
 import { countText, setUiAttribute, setUiText, t } from "./interface-language.js";
 import { PAGE_IDS, pageFromHash } from "./navigation.js";
@@ -66,6 +66,142 @@ test("shows deck suggestions only while the main deck or commander has a card", 
   assert.equal(section.hidden, true);
   assert.deepEqual(target.items, []);
   assert.equal(inventoryReads, 1);
+});
+
+test("puts back, save and the deck menu in the page heading", () => {
+  const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
+  const heading = html.slice(html.indexOf("deck-page-heading"), html.indexOf('id="deck-workspace"'));
+  assert.match(heading, /id="deck-title"[\s\S]+data-deck-action="back"/);
+  assert.match(heading, /id="deck-editor-actions"[^>]*hidden[\s\S]+data-deck-action="save"[\s\S]+data-deck-action="editor-menu"/);
+
+  const script = readFileSync(new URL("./deck-workspace.js", import.meta.url), "utf8");
+  const handlers = script.slice(script.indexOf("  const handlers = {"), script.indexOf('  for (const button of root.querySelectorAll("[data-deck-action]")'));
+  const draft = { id: 7, name: "Test" };
+  const trigger = {};
+  const actions = [];
+  let menu;
+  const context = {
+    draft, busy: false, save() {}, confirmImport() {}, dealHand() {},
+    openHand: () => actions.push(["hand"]),
+    selectImport: (deck) => actions.push(["import", deck]),
+    removeDeck: (deck) => actions.push(["delete", deck]),
+    openActionMenu: (button, _label, entries) => { assert.equal(button, trigger); menu = entries; },
+  };
+  const openMenu = runInNewContext(handlers + '\nhandlers["editor-menu"];', context);
+  openMenu({ currentTarget: trigger });
+  assert.deepEqual(Array.from(menu, ([label]) => label), ["Piocher une main", "Remplacer par un CSV", "Supprimer le deck"]);
+  menu.forEach(([, action]) => action());
+  assert.deepEqual(actions, [["hand"], ["import", draft], ["delete", draft]]);
+  context.draft = { name: "Nouveau deck" };
+  openMenu({ currentTarget: trigger });
+  assert.deepEqual(Array.from(menu, ([label]) => label), ["Piocher une main", "Remplacer par un CSV"]);
+});
+
+test("adds cards to an open hand and replaces them when dealing again", () => {
+  const script = readFileSync(new URL("./deck-workspace.js", import.meta.url), "utf8");
+  const code = script.slice(script.indexOf("  function drawHandCards("), script.indexOf("  function refreshLibraryBadges("));
+  const node = () => ({
+    children: [],
+    append(...children) { this.children.push(...children); },
+    replaceChildren() { this.children = []; },
+  });
+  const handCards = node(), summary = {}, drawButton = {}, redealButton = {};
+  const handDialog = { showModal() { this.open = true; }, close() { this.open = false; } };
+  const imageSizes = [];
+  let openedDetail;
+  const context = {
+    handLibrary: undefined, handCards, handDialog, drawButton, redealButton,
+    controls: { "deck-hand-summary": summary }, formatCount: String,
+    draft: { cards: [{ name: "Island", quantity: 9, board: "main", setCode: "TST", collectorNumber: "1a" }] },
+    createDeckDraw, resolveDeckPrinting, deckCardKey, info: new Map(),
+    element: node, imageFrame: (_label, frame) => ({ frame }), clearImages() {},
+    action: (_label, click, accessibleLabel) => ({ click, accessibleLabel }),
+    queueImage: (_visual, _card, size) => imageSizes.push(size),
+    cardLabel: (card) => card.name,
+    showCardDetail: (card) => {
+      assert.equal(handDialog.open, false);
+      openedDetail = card;
+    },
+  };
+  const { openHand, drawHandCards, dealHand } = runInNewContext(code + "\n({ openHand, drawHandCards, dealHand });", context);
+  openHand();
+  assert.equal(handDialog.open, true);
+  assert.equal(handCards.children.length, 7);
+  const firstCard = handCards.children[0];
+  drawHandCards(1);
+  assert.equal(handCards.children.length, 8);
+  drawHandCards(1);
+  assert.equal(handCards.children.length, 9);
+  assert.equal(drawButton.disabled, true);
+  assert.equal(redealButton.disabled, false);
+  dealHand();
+  assert.equal(handCards.children.length, 7);
+  assert.notEqual(handCards.children[0], firstCard);
+  assert.equal(drawButton.disabled, false);
+  assert.equal(summary.textContent, "7 en main · 2 dans la bibliothèque");
+  assert.ok(imageSizes.every((size) => size === "normal"));
+  const [cardButton] = handCards.children[0].children;
+  assert.equal(cardButton.accessibleLabel, "Fiche carte de Island");
+  cardButton.click();
+  assert.equal(openedDetail.name, "Island");
+  assert.equal(openedDetail.setCode, "TST");
+  assert.equal(openedDetail.collectorNumber, "1a");
+});
+
+test("returns to the main-deck search after promoting an existing card to commander", () => {
+  const script = readFileSync(new URL("./deck-workspace.js", import.meta.url), "utf8");
+  const menuCode = script.slice(script.indexOf("  function resetCommanderSearch("), script.indexOf("  function renderCards("));
+  const searchCode = script.slice(script.indexOf("  function updateSearchLabel("), script.indexOf("  function uncheckedTargets("));
+  const card = { name: "Faldorn", board: "main", quantity: 1 };
+  const draft = { format: "commander", cards: [card] };
+  const boardInput = { value: "commander" }, searchInput = { value: "Faldorn" };
+  const label = {}, resultList = { hidden: false };
+  let pendingSearchCanceled = false, changes = 0, items;
+  const context = {
+    draft, boardInput, searchInput, resultList, isConsidering, moveDeckCard,
+    controls: { "deck-search-label": label }, searchRevision: 1, searchTimer: 42,
+    window: { clearTimeout: (timer) => { pendingSearchCanceled = timer === 42; } },
+    cardLabel: ({ name }) => name, openActionMenu: (_button, _label, actions) => { items = actions; },
+    changed: () => { changes++; }, showError: (message) => assert.fail(message),
+  };
+  const openMenu = runInNewContext(menuCode + searchCode + "\nopenCardMenu;", context);
+  openMenu(card, {});
+  items.find(([name]) => name === "Définir comme commandant")[1]();
+  assert.equal(draft.cards[0].board, "commander");
+  assert.equal(boardInput.value, "main");
+  assert.equal(label.textContent, "Rechercher une carte à ajouter");
+  assert.equal(searchInput.value, "");
+  assert.equal(resultList.hidden, true);
+  assert.equal(context.searchRevision, 2);
+  assert.equal(pendingSearchCanceled, true);
+  assert.equal(changes, 1);
+});
+
+test("saves a deck quietly and warns only when edits remain unsaved", async () => {
+  const script = readFileSync(new URL("./deck-workspace.js", import.meta.url), "utf8");
+  const code = script.slice(script.indexOf("  async function save("), script.indexOf("  async function duplicateDeck("));
+  const draft = { name: "Test", format: "standard", colors: [], cards: [] };
+  const status = { textContent: "Vérifiez le deck, puis enregistrez-le." };
+  let editDuringSave = false;
+  const context = {
+    draft, status, structuredClone, savedDecks: [], busy: false, dirty: true,
+    libraryReading: null, libraryDirty: false, stale: false, renderDeck() {}, renderLibrary() {},
+    showError: (error) => { if (error) assert.fail(String(error)); },
+    async invoke(command, { deck }) {
+      assert.equal(command, "save_deck");
+      if (editDuringSave) draft.name = "Modifié";
+      return { id: 1, revision: 1, ...deck };
+    },
+  };
+  const save = runInNewContext(code + "\nsave;", context);
+  await save();
+  assert.equal(status.textContent, "");
+  assert.equal(context.dirty, false);
+  assert.equal(draft.id, 1);
+  editDuringSave = true;
+  await save();
+  assert.equal(status.textContent, "D’autres modifications restent à enregistrer.");
+  assert.equal(context.dirty, true);
 });
 
 test("previews pasted decklists and keeps the CSV deck picker and replacement flow", async () => {

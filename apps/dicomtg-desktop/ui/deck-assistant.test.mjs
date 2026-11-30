@@ -2,9 +2,31 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  associatedDeckTokens, deckColors, deckCoverCard, deckLandInputs, deckLibraryColors, deckLibraryStatus, deckQuantities, deckStats, deckWarnings, groupDeckCards, inventoryForDeck,
+  associatedDeckTokens, createDeckDraw, deckColors, deckCoverCard, deckLandInputs, deckLibraryColors, deckLibraryStatus, deckQuantities, deckStats, deckWarnings, groupDeckCards, inventoryForDeck,
   moveDeckCard, recommendCards, resolveDeckPrinting,
 } from "./deck-assistant.js";
+
+test("deals seven cards, draws from the remaining copies and resets the library for a new hand", () => {
+  const cards = [
+    { name: "Abrade", board: "main", quantity: 2 },
+    { name: "Mountain", board: "main", quantity: 7 },
+    { name: "Commander", board: "commander", quantity: 1 },
+    { name: "Sideboard", board: "sideboard", quantity: 1 },
+    { name: "Considering", board: "considering", quantity: 1 },
+  ];
+  const weighted = createDeckDraw(cards, () => 0.3);
+  assert.equal(weighted.draw(1)[0].name, "Mountain");
+  const first = createDeckDraw(cards, () => 0);
+  assert.deepEqual(first.draw(7).map(({ name }) => name), ["Abrade", "Abrade", ...Array(5).fill("Mountain")]);
+  assert.equal(first.remaining, 2);
+  assert.deepEqual(first.draw(1), [cards[1]]);
+  assert.deepEqual(first.draw(1), [cards[1]]);
+  assert.deepEqual(first.draw(1), []);
+  assert.equal(first.remaining, 0);
+  assert.equal(createDeckDraw(cards, () => 0.9).draw(7).length, 7);
+  assert.equal(createDeckDraw([cards[0]], () => 0).draw(7).length, 2);
+  assert.deepEqual(cards.map(({ quantity }) => quantity), [2, 7, 1, 1, 1]);
+});
 
 test("uses the commander's identity, includes colorless cards and reserves land slots", () => {
   const guide = { name: "Guide", colorIdentity: ["G"], typeLine: "Legendary Creature", manaValue: 3 };

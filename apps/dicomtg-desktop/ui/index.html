@@ -768,13 +768,19 @@
         aria-labelledby="deck-title"
         hidden
       >
-        <div class="page-heading">
-          <div>
+        <div class="page-heading deck-page-heading">
+          <div class="deck-actions">
             <h2 id="deck-title">Decks</h2>
+            <button type="button" class="secondary-button" data-deck-action="back" hidden>Retour aux decks</button>
           </div>
           <div id="deck-library-actions" class="deck-actions">
             <button type="button" data-deck-action="new">Nouveau deck</button>
             <button type="button" data-deck-action="import">Importer</button>
+          </div>
+          <div id="deck-editor-actions" class="deck-actions" hidden>
+            <button type="button" data-deck-action="save">Enregistrer</button>
+            <button type="button" class="secondary-button" data-deck-action="editor-menu"
+              aria-label="Actions du deck" aria-haspopup="true" aria-expanded="false" aria-controls="deck-card-menu">⋯</button>
           </div>
         </div>
 
@@ -803,12 +809,6 @@
                 <p id="deck-commanders" class="analytics-note" hidden></p>
                 <fieldset id="deck-colors" class="color-filter"><legend>Couleurs du deck</legend></fieldset>
                 <p id="deck-progress" class="analytics-note" aria-live="polite"></p>
-                <div class="deck-actions">
-                  <button type="button" data-deck-action="back">Retour aux decks</button>
-                  <button type="button" data-deck-action="save">Enregistrer</button>
-                  <button type="button" data-deck-action="replace">Mettre à jour via import</button>
-                  <button type="button" data-deck-action="delete">Supprimer le deck</button>
-                </div>
               </section>
               <div class="deck-explorer">
                 <figure class="deck-card-preview" aria-label="Aperçu de la carte">
@@ -851,6 +851,16 @@
           </div>
           <div id="deck-card-menu" class="deck-card-menu" popover="auto" aria-label="Actions de la carte"></div>
           <div id="deck-collection-tooltip" class="deck-collection-tooltip" role="tooltip" hidden></div>
+          <dialog id="deck-hand-dialog" aria-labelledby="deck-hand-title">
+            <h3 id="deck-hand-title">Piocher une main</h3>
+            <p id="deck-hand-summary" class="analytics-note" role="status"></p>
+            <div class="deck-actions">
+              <button type="button" data-deck-action="draw-card" autofocus>Piocher</button>
+              <button type="button" class="secondary-button" data-deck-action="redeal-hand">Distribuer une nouvelle main</button>
+              <button type="button" class="secondary-button" data-deck-action="close-hand">Fermer</button>
+            </div>
+            <ul id="deck-hand-cards" class="deck-hand-cards"></ul>
+          </dialog>
           <dialog id="deck-quantity-dialog" aria-labelledby="deck-quantity-title">
             <h3 id="deck-quantity-title">Ajouter des exemplaires</h3>
             <form method="dialog">

@@ -1,6 +1,6 @@
 import { DECK_COLOR_CODES } from "./deck-builder.js";
 import {
-  DECK_FORMATS, associatedDeckTokens, canBeCommander, deckCardKey, deckColors, deckCoverCard, deckLibraryColors, deckLibraryStatus, deckQuantities, deckStats,
+  DECK_FORMATS, associatedDeckTokens, canBeCommander, createDeckDraw, deckCardKey, deckColors, deckCoverCard, deckLibraryColors, deckLibraryStatus, deckQuantities, deckStats,
   deckLandInputs, deckWarnings, groupDeckCards, inventoryForDeck, isConsidering, moveDeckCard,
   recommendCards, resolveDeckPrinting,
 } from "./deck-assistant.js";
@@ -51,12 +51,13 @@ export function createDeckWorkspace(invoke, {
   const get = (id) => root.querySelector("#" + id);
   const controls = Object.fromEntries([
     "saved-decks", "deck-library", "deck-library-actions", "deck-status", "deck-error", "deck-empty",
-    "deck-editor", "deck-name", "deck-format", "deck-colors", "deck-progress",
+    "deck-editor", "deck-editor-actions", "deck-name", "deck-format", "deck-colors", "deck-progress",
     "deck-commanders", "deck-card-list", "deck-card-search", "deck-search-label",
     "deck-add-board", "deck-search-results", "deck-recommendations-section", "deck-recommendations",
     "deck-import-file",
     "deck-import-dialog", "deck-import-choice", "deck-load-state", "deck-card-menu",
     "deck-quantity-dialog", "deck-quantity-add", "deck-preview-image", "deck-preview-state",
+    "deck-hand-dialog", "deck-hand-cards", "deck-hand-summary",
     "deck-preview-name",
     "deck-associated-tokens", "deck-token-list", "deck-collection-tooltip",
   ].map((id) => [id, get(id)]));
@@ -72,10 +73,17 @@ export function createDeckWorkspace(invoke, {
   const importError = get("deck-import-error");
   const importFileButton = importDialog.querySelector('[data-deck-action="import-file"]');
   const importConfirmButton = importDialog.querySelector('[data-deck-action="confirm-import"]');
+  const backButton = root.querySelector('[data-deck-action="back"]');
+  const saveButton = root.querySelector('[data-deck-action="save"]');
+  const editorMenuButton = root.querySelector('[data-deck-action="editor-menu"]');
   const status = controls["deck-status"];
   const error = controls["deck-error"];
   const cardMenu = controls["deck-card-menu"];
   const quantityDialog = controls["deck-quantity-dialog"];
+  const handDialog = controls["deck-hand-dialog"];
+  const handCards = controls["deck-hand-cards"];
+  const drawButton = handDialog.querySelector('[data-deck-action="draw-card"]');
+  const redealButton = handDialog.querySelector('[data-deck-action="redeal-hand"]');
   const previewImage = controls["deck-preview-image"];
   const previewState = controls["deck-preview-state"];
   const previewName = controls["deck-preview-name"];
@@ -109,6 +117,7 @@ export function createDeckWorkspace(invoke, {
   let checkingLegalities = false;
   let menuTrigger;
   let quantityTarget;
+  let handLibrary;
   let previewTimer;
   let previewKey;
   let tokenSignature = "";
@@ -121,7 +130,7 @@ export function createDeckWorkspace(invoke, {
       observer.unobserve(target);
       const request = imageRequests.get(target);
       imageRequests.delete(target);
-      if (request && target.isConnected) void showCardImage(request.card, request.image, request.state, "small");
+      if (request && target.isConnected) void showCardImage(request.card, request.image, request.state, request.size);
     }
   }, { rootMargin: "90px" });
 
@@ -183,10 +192,52 @@ export function createDeckWorkspace(invoke, {
     return { frame, image, state };
   }
 
-  function queueImage(visual, card) {
+  function queueImage(visual, card, size = "small") {
     if (!card?.scryfallId && !(card?.setCode && card?.collectorNumber)) return;
-    imageRequests.set(visual.frame, { ...visual, card });
+    imageRequests.set(visual.frame, { ...visual, card, size });
     imageObserver.observe(visual.frame);
+  }
+
+  function drawHandCards(count) {
+    if (!handLibrary) return;
+    for (const card of handLibrary.draw(count)) {
+      const label = cardLabel(card);
+      const printing = () => resolveDeckPrinting(card, info.get(deckCardKey(card.name)));
+      const button = action("", () => {
+        handDialog.close();
+        showCardDetail({ ...printing(), quantity: 0 });
+      }, t("Fiche carte de {name}", { name: label }));
+      button.className = "deck-hand-card";
+      const row = element("li");
+      const visual = imageFrame(label, button);
+      row.append(visual.frame);
+      handCards.append(row);
+      queueImage(visual, printing(), "normal");
+    }
+    if (count === 1 && handDialog.open) handCards.scrollLeft = handCards.scrollWidth;
+
+    const size = handCards.children.length;
+    drawButton.disabled = handLibrary.remaining === 0;
+    redealButton.disabled = !size;
+    setUiText(controls["deck-hand-summary"], size
+      ? "{count} en main · {remaining} dans la bibliothèque"
+      : "Ajoutez une carte au deck principal pour piocher.", {
+      count: formatCount(size), remaining: formatCount(handLibrary.remaining),
+    });
+  }
+
+  function dealHand() {
+    if (!draft) return;
+    handLibrary = createDeckDraw(draft.cards);
+    clearImages(handCards);
+    handCards.replaceChildren();
+    drawHandCards(7);
+    handCards.scrollLeft = 0;
+  }
+
+  function openHand() {
+    dealHand();
+    handDialog.showModal();
   }
 
   function refreshLibraryBadges() {
@@ -412,6 +463,8 @@ export function createDeckWorkspace(invoke, {
 
   function renderDeck(resetBoard = false) {
     controls["deck-editor"].hidden = !draft;
+    controls["deck-editor-actions"].hidden = !draft;
+    backButton.hidden = !draft;
     if (!draft) {
       updateLandBuilder();
       refreshLibraryBadges();
@@ -450,10 +503,9 @@ export function createDeckWorkspace(invoke, {
     controls["deck-progress"].textContent = [formatSize, landSize,
       t("{count} places pour les sorts", { count: formatCount(stats.spellSlots) }),
     ].join(" · ");
-    root.querySelector('[data-deck-action="delete"]').hidden = !draft.id;
-    setUiText(root.querySelector('[data-deck-action="back"]'), draft.id ? "Retour aux decks" : "Annuler");
-    root.querySelector('[data-deck-action="save"]').disabled = busy || !draft.name.trim();
-    root.querySelector('[data-deck-action="replace"]').disabled = busy;
+    setUiText(backButton, draft.id ? "Retour aux decks" : "Annuler");
+    saveButton.disabled = busy || !draft.name.trim();
+    editorMenuButton.disabled = busy;
     let inventory;
     const getInventory = () => (inventory ??= draftInventory());
     renderCards(getInventory);
@@ -599,13 +651,23 @@ export function createDeckWorkspace(invoke, {
     changed();
   }
 
+  function resetCommanderSearch() {
+    boardInput.value = "main";
+    searchInput.value = "";
+    runSearch();
+  }
+
   function openCardMenu(card, trigger) {
     const item = (label, apply) => [label, () => {
       if (draft?.cards.includes(card)) apply();
     }];
     const move = (board) => {
-      if (moveDeckCard(draft.cards, card, board)) changed();
-      else showError(board === "commander" ? "Ce commandant est déjà présent." : "Impossible de déplacer cette quantité.");
+      if (!moveDeckCard(draft.cards, card, board)) {
+        showError(board === "commander" ? "Ce commandant est déjà présent." : "Impossible de déplacer cette quantité.");
+        return;
+      }
+      if (board === "commander") resetCommanderSearch();
+      changed();
     };
     const items = [
       item("Ajouter 1", () => increaseQuantity(card, 1)),
@@ -715,12 +777,7 @@ export function createDeckWorkspace(invoke, {
         collectorNumber: card.collectorNumber ?? "", cardType: card.typeLine ?? "",
       });
     }
-    if (board === "commander") {
-      boardInput.value = "main";
-      searchInput.value = "";
-      resultList.hidden = true;
-      ++searchRevision;
-    }
+    if (board === "commander") resetCommanderSearch();
     changed();
     searchInput.focus({ preventScroll: true });
   }
@@ -892,7 +949,7 @@ export function createDeckWorkspace(invoke, {
       dirty = JSON.stringify(draft) !== original;
       draft.id = saved.id;
       draft.revision = saved.revision;
-      setUiText(status, dirty ? "Deck enregistré. D’autres modifications restent à enregistrer." : "Deck enregistré.");
+      setUiText(status, dirty ? "D’autres modifications restent à enregistrer." : "");
       renderLibrary();
     } catch (issue) {
       stale = true;
@@ -1060,14 +1117,25 @@ export function createDeckWorkspace(invoke, {
       fileInput.value = "";
       fileInput.click();
     },
-    replace: () => selectImport(draft),
+    "editor-menu": ({ currentTarget }) => {
+      if (!draft || busy) return;
+      const deck = draft;
+      const items = [
+        ["Piocher une main", openHand],
+        ["Remplacer par un CSV", () => selectImport(deck)],
+      ];
+      if (deck.id) items.push(["Supprimer le deck", () => removeDeck(deck)]);
+      openActionMenu(currentTarget, t("Actions du deck"), items);
+    },
     back: () => {
       if (!mayDiscard()) return;
       openDeck();
       root.querySelector('[data-deck-action="new"]').focus();
     },
     save,
-    delete: () => removeDeck(draft),
+    "draw-card": () => drawHandCards(1),
+    "redeal-hand": dealHand,
+    "close-hand": () => handDialog.close(),
     "cancel-import": () => { if (!busy) importDialog.close(); },
     "confirm-import": confirmImport,
   };
@@ -1086,6 +1154,12 @@ export function createDeckWorkspace(invoke, {
       increaseQuantity(quantityTarget, controls["deck-quantity-add"].valueAsNumber);
     }
     quantityTarget = undefined;
+  });
+  handDialog.addEventListener("close", () => {
+    if (handDialog.open) return;
+    handLibrary = undefined;
+    clearImages(handCards);
+    handCards.replaceChildren();
   });
   cardMenu.addEventListener("toggle", () => {
     if (!cardMenu.matches(":popover-open")) {
@@ -1114,7 +1188,7 @@ export function createDeckWorkspace(invoke, {
   controls["deck-name"].addEventListener("input", (event) => {
     draft.name = event.target.value;
     dirty = true;
-    root.querySelector('[data-deck-action="save"]').disabled = busy || !draft.name.trim();
+    saveButton.disabled = busy || !draft.name.trim();
   });
   controls["deck-format"].addEventListener("change", (event) => {
     draft.format = event.target.value;
@@ -1147,6 +1221,7 @@ export function createDeckWorkspace(invoke, {
     },
     close() {
       closeActionMenu();
+      if (handDialog.open) handDialog.close();
       tooltip.hidden = true;
       if (previewKey || previewTimer) resetPreview();
     },

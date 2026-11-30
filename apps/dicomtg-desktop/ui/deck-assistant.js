@@ -68,6 +68,33 @@ export function deckCoverCard(deck, info) {
       - (rarity[info.get(deckCardKey(a.name))?.rarity] ?? 0))[0] ?? main[0] ?? deck.cards[0];
 }
 
+export function createDeckDraw(cards, random = Math.random) {
+  const library = cards
+    .filter((card) => card.board === "main" && card.quantity > 0)
+    .map((card) => ({ card, copies: card.quantity }));
+  let remaining = library.reduce((total, entry) => total + entry.copies, 0);
+
+  return {
+    get remaining() { return remaining; },
+    draw(count) {
+      const hand = [];
+      while (hand.length < count && remaining > 0) {
+        let position = Math.floor(random() * remaining);
+        for (const entry of library) {
+          if (position < entry.copies) {
+            entry.copies--;
+            remaining--;
+            hand.push(entry.card);
+            break;
+          }
+          position -= entry.copies;
+        }
+      }
+      return hand;
+    },
+  };
+}
+
 export function associatedDeckTokens(cards, related, keyFor = deckCardKey) {
   const tokens = new Map();
   for (const card of cards) {

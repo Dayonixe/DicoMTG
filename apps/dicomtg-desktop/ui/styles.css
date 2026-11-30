@@ -816,6 +816,7 @@ main {
 
 .deck-panel h3,
 .deck-panel h4,
+#deck-hand-dialog h3,
 #deck-import-dialog h3,
 #deck-quantity-dialog h3 {
   margin: 0 0 0.7rem;
@@ -826,6 +827,26 @@ main {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.4rem;
+}
+
+.page-heading.deck-page-heading {
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.deck-page-heading > .deck-actions:first-child {
+  gap: 0.75rem;
+}
+
+#deck-editor-actions {
+  margin-inline-start: auto;
+  flex-wrap: nowrap;
+}
+
+[data-deck-action="editor-menu"] {
+  align-self: stretch;
+  min-width: 2.65rem;
 }
 
 .deck-editor-fields {
@@ -1037,6 +1058,7 @@ main {
   margin-top: 1rem;
 }
 
+#deck-hand-dialog,
 #deck-import-dialog,
 #deck-quantity-dialog {
   max-width: min(32rem, 90vw);
@@ -1047,6 +1069,7 @@ main {
   background: var(--surface-raised);
 }
 
+#deck-hand-dialog::backdrop,
 #deck-import-dialog::backdrop,
 #deck-quantity-dialog::backdrop {
   background: #090a0bc9;
@@ -1054,6 +1077,53 @@ main {
 
 #deck-import-dialog {
   width: 32rem;
+}
+
+#deck-hand-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  width: 70rem;
+  max-width: calc(100vw - 2rem);
+  max-height: calc(100vh - 2rem);
+}
+
+#deck-hand-summary {
+  margin: 0 0 0.75rem;
+}
+
+.deck-hand-cards {
+  --hand-card-width: clamp(8rem, 20vw, 12rem);
+  display: flex;
+  margin: 0.6rem 0 0;
+  padding: 0.35rem 0.35rem 0.65rem;
+  overflow-x: auto;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.deck-hand-cards > li {
+  position: relative;
+  flex: 0 1 calc(var(--hand-card-width) - 1.75rem);
+  min-width: 2.75rem;
+}
+
+.deck-hand-cards > li:last-child {
+  flex: 0 0 var(--hand-card-width);
+}
+
+.deck-hand-cards > li:hover {
+  z-index: 1;
+}
+
+.deck-hand-cards > li:focus-within {
+  z-index: 2;
+}
+
+.deck-hand-cards .deck-hand-card {
+  width: var(--hand-card-width);
+  padding: 0;
+  border-radius: 0.7rem;
+  color: var(--muted);
 }
 
 .deck-import-sources {
