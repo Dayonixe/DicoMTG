@@ -172,12 +172,16 @@ export function createDeckWorkspace(invoke, {
     return inventoryForDeck({ ...workspace, decks: savedDecks }, draft.id, primaryId, keyFor);
   }
 
+  function releaseImage(frame, image, state) {
+    imageObserver.unobserve(frame);
+    imageRequests.delete(frame);
+    clearCardImage(image, state);
+  }
+
   function clearImages(container) {
     for (const image of container.querySelectorAll(".card-image-frame img")) {
       const frame = image.parentElement;
-      imageObserver.unobserve(frame);
-      imageRequests.delete(frame);
-      clearCardImage(image, frame.querySelector(".deck-image-status"));
+      releaseImage(frame, image, frame.querySelector(".deck-image-status"));
     }
   }
 
@@ -200,9 +204,11 @@ export function createDeckWorkspace(invoke, {
 
   function drawHandCards(count) {
     if (!handLibrary) return;
+    const rows = [];
     for (const card of handLibrary.draw(count)) {
-      const label = cardLabel(card);
-      const printing = () => resolveDeckPrinting(card, info.get(deckCardKey(card.name)));
+      const key = deckCardKey(card.name);
+      const label = displayedCardName(info.get(key) ?? card);
+      const printing = () => resolveDeckPrinting(card, info.get(key));
       const button = action("", () => {
         handDialog.close();
         showCardDetail({ ...printing(), quantity: 0 });
@@ -210,19 +216,37 @@ export function createDeckWorkspace(invoke, {
       button.className = "deck-hand-card";
       const row = element("li");
       const visual = imageFrame(label, button);
-      row.append(visual.frame);
-      handCards.append(row);
+      const bottomLabel = t("Mettre {name} sous la bibliothèque", { name: label });
+      const bottomButton = action("×", (event) => {
+        const neighbor = row.nextElementSibling ?? row.previousElementSibling;
+        handLibrary.putOnBottom(card);
+        releaseImage(visual.frame, visual.image, visual.state);
+        row.remove();
+        updateHandSummary();
+        if (event.detail === 0) {
+          (neighbor?.querySelector(".deck-hand-bottom") ?? drawButton).focus();
+        }
+      }, bottomLabel);
+      bottomButton.className = "deck-hand-bottom";
+      bottomButton.title = bottomLabel;
+      row.append(visual.frame, bottomButton);
+      rows.push(row);
       queueImage(visual, printing(), "normal");
     }
+    handCards.append(...rows);
+    updateHandSummary();
     if (count === 1 && handDialog.open) handCards.scrollLeft = handCards.scrollWidth;
+  }
 
+  function updateHandSummary() {
     const size = handCards.children.length;
-    drawButton.disabled = handLibrary.remaining === 0;
-    redealButton.disabled = !size;
-    setUiText(controls["deck-hand-summary"], size
+    const remaining = handLibrary.remaining;
+    drawButton.disabled = remaining === 0;
+    redealButton.disabled = size + remaining === 0;
+    setUiText(controls["deck-hand-summary"], !redealButton.disabled
       ? "{count} en main · {remaining} dans la bibliothèque"
       : "Ajoutez une carte au deck principal pour piocher.", {
-      count: formatCount(size), remaining: formatCount(handLibrary.remaining),
+      count: formatCount(size), remaining: formatCount(remaining),
     });
   }
 
@@ -286,7 +310,7 @@ export function createDeckWorkspace(invoke, {
       heading.append(title, menuButton(label, (trigger) => {
         openActionMenu(trigger, label, [
           ["Modifier", edit],
-          ["Mettre à jour via import", () => selectImport(deck)],
+          ["Remplacer (CSV ou texte)", () => selectImport(deck)],
           ["Dupliquer", () => duplicateDeck(deck)],
           ["Supprimer", () => removeDeck(deck)],
         ]);
@@ -1122,7 +1146,7 @@ export function createDeckWorkspace(invoke, {
       const deck = draft;
       const items = [
         ["Piocher une main", openHand],
-        ["Remplacer par un CSV", () => selectImport(deck)],
+        ["Remplacer (CSV ou texte)", () => selectImport(deck)],
       ];
       if (deck.id) items.push(["Supprimer le deck", () => removeDeck(deck)]);
       openActionMenu(currentTarget, t("Actions du deck"), items);

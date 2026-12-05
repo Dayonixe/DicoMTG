@@ -1913,7 +1913,7 @@ function renderOverviewAnalysis() {
   resetOverviewChartFilters.hidden = !hasFilters;
   setUiText(overviewFilterSummary, hasFilters
     ? () => countText(metrics.totalQuantity, "{count} carte dans la sélection", "{count} cartes dans la sélection", formatCount(metrics.totalQuantity))
-    : "Cliquez sur un graphique pour filtrer toute la vue.");
+    : "");
   overviewDashboard.dirty = false;
 }
 

@@ -69,6 +69,7 @@ const CARD_DETAILS: &str = "
     LEFT JOIN catalog_facets facet ON facet.card_uuid = card.uuid
     GROUP BY card.uuid, candidates.requested_name";
 
+// MTGJSON art-series entries are token records with type 'Card' in A-prefixed sets.
 const DECK_SEARCH_INDEX: &str = "
     CREATE VIRTUAL TABLE IF NOT EXISTS temp.deck_search USING fts5(
         card_name UNINDEXED, english_name, translated_names, uuid UNINDEXED,
@@ -82,7 +83,9 @@ const DECK_SEARCH_INDEX: &str = "
                 (instr(type_line, 'Legendary') > 0 AND instr(type_line, 'Creature') > 0)
                 OR instr(lower(rules_text), 'can be your commander') > 0
             ) THEN uuid END) AS commander_uuid
-        FROM catalog_cards GROUP BY name COLLATE NOCASE
+        FROM catalog_cards
+        WHERE NOT (rarity = 'token' AND type_line = 'Card' AND set_code LIKE 'A%')
+        GROUP BY name COLLATE NOCASE
     ), translated AS (
         SELECT card_name, json_group_array(search_name) AS names
         FROM localized_card_names GROUP BY card_name COLLATE NOCASE
@@ -139,17 +142,22 @@ const DECK_CANDIDATES: &str = "
         ORDER BY ranked.match_position, card.name COLLATE NOCASE LIMIT 24
     )";
 
-// Rank names before looking up their printings. Localized names can outlive a catalog entry.
+// Keep the full sorted stream so missing and art-only names do not consume the limit.
+// The unbounded LIMIT clauses keep SQLite from flattening the ordered lookups.
 const CATALOG_CANDIDATES: &str = "
-    , selected AS (
-        SELECT ranked.name, ranked.match_position
+    , ordered AS (
+        SELECT name, match_position
         FROM ranked
-        WHERE EXISTS (SELECT 1 FROM catalog_cards WHERE name COLLATE NOCASE = ranked.name)
-        ORDER BY ranked.match_position, ranked.name COLLATE NOCASE LIMIT 24
+        ORDER BY match_position, name COLLATE NOCASE LIMIT -1
+    ), searchable_printings AS (
+        SELECT (SELECT MIN(uuid) FROM catalog_cards
+                WHERE catalog_cards.name COLLATE NOCASE = ordered.name
+                  AND NOT (rarity = 'token' AND type_line = 'Card' AND set_code LIKE 'A%')) AS uuid,
+               match_position
+        FROM ordered LIMIT -1
     ), candidates AS (
-        SELECT (SELECT MIN(uuid) FROM catalog_cards WHERE name COLLATE NOCASE = selected.name) AS uuid,
-               NULL AS requested_name, selected.match_position
-        FROM selected
+        SELECT uuid, NULL AS requested_name, match_position
+        FROM searchable_printings WHERE uuid IS NOT NULL LIMIT 24
     )";
 
 fn deck_search_revision(connection: &rusqlite::Connection) -> rusqlite::Result<i64> {

@@ -28,6 +28,18 @@ test("deals seven cards, draws from the remaining copies and resets the library 
   assert.deepEqual(cards.map(({ quantity }) => quantity), [2, 7, 1, 1, 1]);
 });
 
+test("draws cards returned for a mulligan after the rest of the library, in order", () => {
+  const cards = ["Abrade", "Island", "Mountain"].map((name) => ({ name, board: "main", quantity: 1 }));
+  const library = createDeckDraw(cards, () => 0);
+  const [first, second] = library.draw(2);
+  library.putOnBottom(second);
+  library.putOnBottom(first);
+  assert.equal(library.remaining, 3);
+  assert.deepEqual(library.draw(4), [cards[2], second, first]);
+  assert.equal(library.remaining, 0);
+  assert.deepEqual(createDeckDraw(cards, () => 0).draw(3), cards);
+});
+
 test("uses the commander's identity, includes colorless cards and reserves land slots", () => {
   const guide = { name: "Guide", colorIdentity: ["G"], typeLine: "Legendary Creature", manaValue: 3 };
   const forest = { name: "Forest", colorIdentity: ["G"], typeLine: "Basic Land" };

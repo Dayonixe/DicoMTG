@@ -1103,6 +1103,7 @@ main {
 
 .deck-hand-cards > li {
   position: relative;
+  isolation: isolate;
   flex: 0 1 calc(var(--hand-card-width) - 1.75rem);
   min-width: 2.75rem;
 }
@@ -1111,11 +1112,11 @@ main {
   flex: 0 0 var(--hand-card-width);
 }
 
-.deck-hand-cards > li:hover {
+.deck-hand-cards > li:has(:focus-visible) {
   z-index: 1;
 }
 
-.deck-hand-cards > li:focus-within {
+.deck-hand-cards > li:hover {
   z-index: 2;
 }
 
@@ -2206,6 +2207,7 @@ tbody tr:last-child td {
   background: #111319;
 }
 
+.deck-hand-bottom,
 .card-detail-flip {
   position: absolute;
   bottom: 0.5rem;
@@ -2232,12 +2234,23 @@ tbody tr:last-child td {
     transform 120ms ease;
 }
 
+.deck-hand-bottom {
+  left: calc(var(--hand-card-width) / 2);
+  width: 26px;
+  height: 26px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.deck-hand-bottom::before,
 .card-detail-flip::before {
   position: absolute;
   inset: -5px;
   content: "";
 }
 
+.deck-hand-bottom:hover,
+.deck-hand-bottom:focus-visible,
 .card-detail-flip:hover,
 .card-detail-flip:focus-visible {
   border-color: #fff;

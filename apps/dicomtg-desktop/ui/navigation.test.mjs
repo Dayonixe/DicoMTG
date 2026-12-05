@@ -89,35 +89,40 @@ test("puts back, save and the deck menu in the page heading", () => {
   };
   const openMenu = runInNewContext(handlers + '\nhandlers["editor-menu"];', context);
   openMenu({ currentTarget: trigger });
-  assert.deepEqual(Array.from(menu, ([label]) => label), ["Piocher une main", "Remplacer par un CSV", "Supprimer le deck"]);
+  assert.deepEqual(Array.from(menu, ([label]) => label), ["Piocher une main", "Remplacer (CSV ou texte)", "Supprimer le deck"]);
   menu.forEach(([, action]) => action());
   assert.deepEqual(actions, [["hand"], ["import", draft], ["delete", draft]]);
   context.draft = { name: "Nouveau deck" };
   openMenu({ currentTarget: trigger });
-  assert.deepEqual(Array.from(menu, ([label]) => label), ["Piocher une main", "Remplacer par un CSV"]);
+  assert.deepEqual(Array.from(menu, ([label]) => label), ["Piocher une main", "Remplacer (CSV ou texte)"]);
 });
 
-test("adds cards to an open hand and replaces them when dealing again", () => {
+test("draws and bottoms individual cards, redeals the hand, and opens card details", () => {
   const script = readFileSync(new URL("./deck-workspace.js", import.meta.url), "utf8");
   const code = script.slice(script.indexOf("  function drawHandCards("), script.indexOf("  function refreshLibraryBadges("));
   const node = () => ({
     children: [],
-    append(...children) { this.children.push(...children); },
+    append(...children) {
+      for (const child of children) child.parentElement = this;
+      this.children.push(...children);
+    },
+    remove() { this.parentElement.children.splice(this.parentElement.children.indexOf(this), 1); },
     replaceChildren() { this.children = []; },
   });
-  const handCards = node(), summary = {}, drawButton = {}, redealButton = {};
+  const handCards = node(), summary = {}, drawButton = { focus() { this.focused = true; } }, redealButton = {};
   const handDialog = { showModal() { this.open = true; }, close() { this.open = false; } };
   const imageSizes = [];
+  const releasedImages = [];
   let openedDetail;
   const context = {
     handLibrary: undefined, handCards, handDialog, drawButton, redealButton,
     controls: { "deck-hand-summary": summary }, formatCount: String,
     draft: { cards: [{ name: "Island", quantity: 9, board: "main", setCode: "TST", collectorNumber: "1a" }] },
-    createDeckDraw, resolveDeckPrinting, deckCardKey, info: new Map(),
+    createDeckDraw, resolveDeckPrinting, deckCardKey, displayedCardName, info: new Map(),
     element: node, imageFrame: (_label, frame) => ({ frame }), clearImages() {},
+    releaseImage: (frame) => releasedImages.push(frame),
     action: (_label, click, accessibleLabel) => ({ click, accessibleLabel }),
     queueImage: (_visual, _card, size) => imageSizes.push(size),
-    cardLabel: (card) => card.name,
     showCardDetail: (card) => {
       assert.equal(handDialog.open, false);
       openedDetail = card;
@@ -134,6 +139,19 @@ test("adds cards to an open hand and replaces them when dealing again", () => {
   assert.equal(handCards.children.length, 9);
   assert.equal(drawButton.disabled, true);
   assert.equal(redealButton.disabled, false);
+  const [, bottomButton] = firstCard.children;
+  assert.equal(bottomButton.accessibleLabel, "Mettre Island sous la bibliothèque");
+  bottomButton.click({ detail: 1 });
+  assert.deepEqual(releasedImages, [firstCard.children[0]]);
+  assert.equal(handDialog.open, true);
+  assert.equal(handCards.children.length, 8);
+  assert.equal(drawButton.disabled, false);
+  assert.equal(drawButton.focused, undefined);
+  assert.equal(summary.textContent, "8 en main · 1 dans la bibliothèque");
+  for (const row of [...handCards.children]) row.children[1].click({ detail: 0 });
+  assert.equal(summary.textContent, "0 en main · 9 dans la bibliothèque");
+  assert.equal(redealButton.disabled, false);
+  assert.equal(drawButton.focused, true);
   dealHand();
   assert.equal(handCards.children.length, 7);
   assert.notEqual(handCards.children[0], firstCard);
@@ -264,20 +282,23 @@ test("previews pasted decklists and keeps the CSV deck picker and replacement fl
   await handlers.confirmImport();
   assert.equal(dialog.open, true);
   assert.match(error.textContent, /Ligne 1/);
-  text.value = "SIDEBOARD:\n1 Duress";
-  await handlers.confirmImport();
-  assert.deepEqual(requests[1], { command: "preview_deck_text_import", source: text.value, name: saved.name });
-  assert.deepEqual({ ...opened[0].deck }, { ...saved, cards: imported.cards });
-  assert.equal(opened[0].dirty, true);
-  assert.equal(dialog.open, false);
+  for (const source of ["SIDEBOARD:\n1 Duress", "SIDEBOARD:\n1 Duress (EMA) 86"]) {
+    handlers.selectImport(saved);
+    text.value = source;
+    await handlers.confirmImport();
+    assert.deepEqual(requests.at(-1), { command: "preview_deck_text_import", source, name: saved.name });
+    assert.deepEqual({ ...opened.at(-1).deck }, { ...saved, cards: imported.cards });
+    assert.equal(opened.at(-1).dirty, true);
+    assert.equal(dialog.open, false);
+  }
 
   handlers.selectImport();
   const csvDeck = { ...imported, name: "Choisi dans Sorted" };
   context.pendingImport = [imported, csvDeck];
   context.importChoice.value = "1";
   await handlers.confirmImport();
-  assert.equal(opened[1].deck, csvDeck);
-  assert.equal(requests.length, 2);
+  assert.equal(opened.at(-1).deck, csvDeck);
+  assert.equal(requests.length, 3);
 });
 
 test("renders one navigation entry and one page for every route", () => {

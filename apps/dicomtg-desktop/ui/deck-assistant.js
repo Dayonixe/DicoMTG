@@ -72,10 +72,12 @@ export function createDeckDraw(cards, random = Math.random) {
   const library = cards
     .filter((card) => card.board === "main" && card.quantity > 0)
     .map((card) => ({ card, copies: card.quantity }));
+  const bottom = [];
   let remaining = library.reduce((total, entry) => total + entry.copies, 0);
 
   return {
-    get remaining() { return remaining; },
+    get remaining() { return remaining + bottom.length; },
+    putOnBottom(card) { bottom.push(card); },
     draw(count) {
       const hand = [];
       while (hand.length < count && remaining > 0) {
@@ -90,6 +92,7 @@ export function createDeckDraw(cards, random = Math.random) {
           position -= entry.copies;
         }
       }
+      while (hand.length < count && bottom.length > 0) hand.push(bottom.shift());
       return hand;
     },
   };

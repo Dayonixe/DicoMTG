@@ -120,6 +120,33 @@ fn searches_magic_catalog_without_a_collection() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
+fn card_detail_search_excludes_art_series_with_or_without_the_index() -> Result<(), Box<dyn Error>> {
+    let mut store = CollectionStore::in_memory()?;
+    let catalog = import_mtgjson_cards_csv(concat!(
+        "colorIdentity,colors,finishes,keywords,language,manaCost,manaValue,name,number,power,rarity,setCode,text,toughness,type,types,uuid\n",
+        "GU,U,nonfoil,,English,{U},1.0,Elusive Otter // Grove's Bounty,225,1,rare,WOE,,1,Creature — Otter,Creature,otter\n",
+        ",,nonfoil,,English,,0.0,Elusive Otter // Elusive Otter,37,,token,AWOE,,,Card,Card,otter-art\n",
+        ",,nonfoil,,English,,0.0,Day // Night,19,,token,TMID,,,Card,Card,day-night\n",
+    ).as_bytes())?;
+    store.replace_catalog(&catalog)?;
+
+    let assert_results = || -> Result<(), Box<dyn Error>> {
+        for search in ["Elusive Otter", "El"] {
+            let results = serde_json::to_value(store.find_catalog_cards(search)?)?;
+            assert_eq!(results.as_array().unwrap().len(), 1, "{search}");
+            assert_eq!(results[0]["name"], "Elusive Otter // Grove's Bounty");
+        }
+        assert!(store.find_catalog_cards("Elusive Otter // Elusive Otter")?.is_empty());
+        assert_eq!(store.find_catalog_cards("Day // Night")?.len(), 1);
+        Ok(())
+    };
+    assert_results()?;
+    store.prepare_deck_search()?;
+    assert_results()?;
+    Ok(())
+}
+
+#[test]
 fn edits_decks_atomically_and_lists_stock_from_all_collections() -> Result<(), Box<dyn Error>> {
     let mut store = CollectionStore::in_memory()?;
     let catalog = import_mtgjson_cards_csv(Cursor::new(concat!(
