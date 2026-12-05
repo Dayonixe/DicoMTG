@@ -217,7 +217,6 @@ main {
 .collections-panel,
 .import-panel,
 .overview,
-.analytics-panel,
 .collection-panel,
 .diagnostics-panel {
   margin-bottom: 2.5rem;
@@ -651,13 +650,6 @@ main {
   background: color-mix(in srgb, var(--surface) 92%, transparent);
 }
 
-.analytics-panel {
-  padding: 1.25rem;
-  border: 1px solid var(--border);
-  border-radius: 0.9rem;
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
-}
-
 .analytics-note {
   max-width: 58rem;
   margin-bottom: 1.25rem;
@@ -676,12 +668,6 @@ main {
 
 .overview-filter-controls .analytics-note {
   margin: 0;
-}
-
-.distribution-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 1rem;
 }
 
 .chart-grid {
@@ -1325,35 +1311,6 @@ main {
   background: var(--surface-raised);
 }
 
-.chart-panel--facet {
-  margin-bottom: 1rem;
-  padding: 1.25rem;
-}
-
-.chart-panel--facet .chart-heading h3 {
-  font-size: 1.35rem;
-  text-wrap: balance;
-}
-
-.chart-panel--facet .chart-target {
-  min-height: 22rem;
-}
-
-.chart-panel--facet .donut-layout {
-  grid-template-columns: minmax(15rem, 18rem) minmax(0, 1fr);
-  gap: 2rem;
-  width: min(100%, 58rem);
-  margin-inline: auto;
-}
-
-.chart-panel--facet .donut-plot {
-  width: min(100%, 18rem);
-}
-
-.chart-panel--facet .chart-legend {
-  max-height: 18rem;
-}
-
 .chart-heading {
   display: flex;
   align-items: baseline;
@@ -1713,68 +1670,6 @@ button.chart-column.is-selected {
   margin: 0;
   color: var(--muted);
   text-align: center;
-}
-
-.distribution-card {
-  min-width: 0;
-  padding: 1rem;
-  border: 1px solid var(--border);
-  border-radius: 0.7rem;
-  background: var(--surface-raised);
-}
-
-.distribution-card h3 {
-  margin: 0 0 0.85rem;
-  color: var(--gold-soft);
-  font-size: 1rem;
-}
-
-.distribution-list {
-  max-height: 14rem;
-  margin: 0;
-  padding: 0;
-  overflow: auto;
-  list-style: none;
-}
-
-.distribution-list li {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.3rem 0.75rem;
-  padding: 0.45rem 0;
-  color: #e4e6eb;
-  font-size: 0.84rem;
-}
-
-.distribution-list li > span:first-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.distribution-list strong {
-  color: var(--gold-soft);
-  font-variant-numeric: tabular-nums;
-}
-
-.distribution-bar {
-  grid-column: 1 / -1;
-  height: 0.28rem;
-  overflow: hidden;
-  border-radius: 999px;
-  background: #303440;
-}
-
-.distribution-bar span {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, #b78747, var(--gold));
-}
-
-.distribution-list .distribution-empty {
-  display: block;
-  color: var(--muted);
 }
 
 .diagnostics-panel {
@@ -2669,10 +2564,6 @@ tbody tr:last-child td {
     grid-template-columns: 1fr;
   }
 
-  .distribution-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
   .chart-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -2726,7 +2617,6 @@ tbody tr:last-child td {
 
   .overview-summary > .metric-grid,
   .metric-grid,
-  .distribution-grid,
   .chart-grid,
   .filters,
   .import-form,
@@ -2738,12 +2628,6 @@ tbody tr:last-child td {
 
   .donut-layout {
     grid-template-columns: 1fr;
-  }
-
-  .chart-panel--facet .donut-layout {
-    grid-template-columns: 1fr;
-    gap: 1.25rem;
-    width: 100%;
   }
 
   .reference-copy {

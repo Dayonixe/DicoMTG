@@ -20,11 +20,11 @@ pub use analytics::{
 };
 pub use card_image::{
     CARD_IMAGE_CACHE_CAPACITY_BYTES, CardImageCache, CardImageCacheStats, CardImageError, CardImageFace,
-    CardImageSize, card_image_cache_stats, clear_card_image_cache, load_card_image,
+    CardImageSize, card_image_cache_stats, clear_card_image_cache,
 };
 pub use card_localization::{
-    CardLegalities, CardLocalization, CardLocalizationError, RelatedToken, find_card_french_text,
-    find_card_text_for_language, find_english_related_tokens, load_card_localization,
+    CardLegalities, CardLocalization, CardLocalizationError, RelatedToken,
+    find_card_text_for_language, find_english_related_tokens,
     load_card_localization_for_language,
 };
 pub use card_localization::{DeckCardLegality, DeckLegalityTarget, load_deck_legalities};

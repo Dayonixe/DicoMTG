@@ -71,10 +71,6 @@ export function selectableTypeEntries(entries) {
   return entries.filter((entry) => entry.label.toLowerCase() !== "kindred");
 }
 
-export function overviewChartEntries(kind, entries) {
-  return kind === "types" ? selectableTypeEntries(entries) : entries;
-}
-
 export function nextChartSelection(selected, label, additive) {
   if (additive) {
     return selected.includes(label)
@@ -143,17 +139,23 @@ export function filterOverviewItems(items, filters = {}, ignoredKind = null) {
 }
 
 export function overviewMetrics(items) {
-  const matched = items.filter((item) => item.status === "matched");
+  const names = new Set();
+  let totalQuantity = 0;
+  let matchedPrintings = 0;
+  let totalValueCents = 0;
+  for (const item of items) {
+    totalQuantity += item.quantity;
+    names.add(item.name.trim().toLocaleLowerCase("fr"));
+    if (item.status === "matched") {
+      matchedPrintings++;
+      totalValueCents += (item.priceCents ?? 0) * item.quantity;
+    }
+  }
   return {
-    totalQuantity: items.reduce((total, item) => total + item.quantity, 0),
-    distinctNames: new Set(
-      items.map((item) => item.name.trim().toLocaleLowerCase("fr")),
-    ).size,
-    matchedPrintings: matched.length,
-    totalValueCents: matched.reduce(
-      (total, item) => total + (item.priceCents ?? 0) * item.quantity,
-      0,
-    ),
+    totalQuantity,
+    distinctNames: names.size,
+    matchedPrintings,
+    totalValueCents,
   };
 }
 
@@ -190,7 +192,7 @@ export function overviewDistribution(items, kind) {
 
 export function overviewDistributionFromTotals(entries, kind) {
   const colorOrder = ["W", "U", "B", "R", "G", "C"];
-  let totals = kind === "types" ? entries.filter(({ label }) => label.toLowerCase() !== "kindred") : [...entries];
+  let totals = kind === "types" ? selectableTypeEntries(entries) : [...entries];
   if (kind === "manaValues") {
     const byValue = new Map();
     for (const { label, quantity } of totals) {

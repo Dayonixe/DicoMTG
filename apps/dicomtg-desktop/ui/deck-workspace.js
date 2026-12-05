@@ -218,12 +218,13 @@ export function createDeckWorkspace(invoke, {
       const visual = imageFrame(label, button);
       const bottomLabel = t("Mettre {name} sous la bibliothèque", { name: label });
       const bottomButton = action("×", (event) => {
-        const neighbor = row.nextElementSibling ?? row.previousElementSibling;
+        const fromKeyboard = event.detail === 0;
+        const neighbor = fromKeyboard ? row.nextElementSibling ?? row.previousElementSibling : null;
         handLibrary.putOnBottom(card);
         releaseImage(visual.frame, visual.image, visual.state);
         row.remove();
         updateHandSummary();
-        if (event.detail === 0) {
+        if (fromKeyboard) {
           (neighbor?.querySelector(".deck-hand-bottom") ?? drawButton).focus();
         }
       }, bottomLabel);

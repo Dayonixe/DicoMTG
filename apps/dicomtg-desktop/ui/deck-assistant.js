@@ -69,11 +69,15 @@ export function deckCoverCard(deck, info) {
 }
 
 export function createDeckDraw(cards, random = Math.random) {
-  const library = cards
-    .filter((card) => card.board === "main" && card.quantity > 0)
-    .map((card) => ({ card, copies: card.quantity }));
+  const library = [];
   const bottom = [];
-  let remaining = library.reduce((total, entry) => total + entry.copies, 0);
+  let remaining = 0;
+  for (const card of cards) {
+    if (card.board === "main" && card.quantity > 0) {
+      library.push({ card, copies: card.quantity });
+      remaining += card.quantity;
+    }
+  }
 
   return {
     get remaining() { return remaining + bottom.length; },

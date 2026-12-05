@@ -157,14 +157,6 @@ const deckRangeInputs = new Map(
 const deckLandStack = document.querySelector("#deck-land-stack");
 const deckLandLegend = document.querySelector("#deck-land-legend");
 const deckLandMessage = document.querySelector("#deck-land-message");
-const distributionLists = {
-  colors: document.querySelectorAll('[data-distribution="colors"]'),
-  types: document.querySelectorAll('[data-distribution="types"]'),
-  keywords: document.querySelectorAll('[data-distribution="keywords"]'),
-  sets: document.querySelectorAll('[data-distribution="sets"]'),
-  rarities: document.querySelectorAll('[data-distribution="rarities"]'),
-  manaValues: document.querySelectorAll('[data-distribution="manaValues"]'),
-};
 const chartTargets = {
   colors: document.querySelectorAll('[data-chart="colors"]'),
   types: document.querySelectorAll('[data-chart="types"]'),
@@ -1426,37 +1418,6 @@ function createCollectionRow(item) {
   return row;
 }
 
-function renderDistribution(kind, entries) {
-  for (const list of distributionLists[kind]) {
-    list.replaceChildren();
-    if (entries.length === 0) {
-      const empty = document.createElement("li");
-      empty.className = "distribution-empty";
-      setUiText(empty, "Aucune donnée disponible.");
-      list.append(empty);
-      continue;
-    }
-
-    const maximum = entries[0].quantity;
-    for (const entry of entries) {
-      const item = document.createElement("li");
-      const label = document.createElement("span");
-      const quantity = document.createElement("strong");
-      const bar = document.createElement("span");
-      const fill = document.createElement("span");
-      if (kind === "colors") label.append(createColorSymbols([entry.label]));
-      else label.textContent = distributionLabel(kind, entry.label);
-      quantity.textContent = formatCount(entry.quantity);
-      bar.className = "distribution-bar";
-      bar.setAttribute("aria-hidden", "true");
-      fill.style.width = `${(entry.quantity / maximum) * 100}%`;
-      bar.append(fill);
-      item.append(label, quantity, bar);
-      list.append(item);
-    }
-  }
-}
-
 function renderChartMessage(target, message) {
   const text = document.createElement("p");
   text.className = "chart-empty";
@@ -2108,10 +2069,7 @@ async function loadTypeAnalysis() {
   }
 }
 
-function renderDistributions(distributions) {
-  for (const kind of Object.keys(distributionLists)) {
-    renderDistribution(kind, distributions[kind]);
-  }
+function updateFacetDistributions(distributions) {
   for (const kind of facetKinds) {
     facetAnalyses[kind].entries = distributions[kind];
   }
@@ -2344,7 +2302,7 @@ async function loadDashboard(refreshSearchIndex = false) {
       distributions: dashboard.distributions,
       dirty: true,
     };
-    renderDistributions(dashboard.distributions);
+    updateFacetDistributions(dashboard.distributions);
     renderTypeOptions(dashboard.distributions.types);
     typeAnalysisPending = true;
     typeAnalysisRequest += 1;
@@ -2631,7 +2589,6 @@ cardLanguageSelect.addEventListener("change", () => {
   invalidateLocalizedViews();
   if (overviewDashboard) {
     renderMetrics(overviewDashboard.metrics);
-    renderDistributions(overviewDashboard.distributions);
     renderTypeOptions(overviewDashboard.distributions.types);
   }
   renderDeckBuilder();

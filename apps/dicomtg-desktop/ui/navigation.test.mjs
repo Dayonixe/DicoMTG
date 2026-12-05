@@ -1369,7 +1369,7 @@ test("clears the Types counters when the last collection is deselected", async (
   };
   const analysis = script.slice(
     script.indexOf("function renderTypeMetrics("),
-    script.indexOf("function renderDistributions("),
+    script.indexOf("function updateFacetDistributions("),
   );
   await runInNewContext(analysis + "\nloadTypeAnalysis();", context);
   assert.deepEqual([...fields.values()].map((field) => field.textContent), ["0", "0", "0 €"]);
@@ -1400,7 +1400,7 @@ test("refreshes the complete snapshot and reapplies the filter locally on Cartes
     },
     renderCollectionFilterResults() { context.collectionItems = context.searchableCards.filter((item) => item === "filtré"); },
     renderMetrics() {},
-    renderDistributions() {},
+    updateFacetDistributions() {},
     renderOverviewAnalysis() {},
     renderTypeOptions() {},
     renderActiveCollectionPage() {},

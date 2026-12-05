@@ -410,13 +410,6 @@ fn usable_printed_text<'a>(printed: Option<&'a str>, oracle: Option<&str>) -> Op
     Some(text)
 }
 
-pub fn load_card_localization(
-    set_code: &str,
-    collector_number: &str,
-) -> Result<CardLocalization, CardLocalizationError> {
-    load_card_localization_for_language(set_code, collector_number, "fr")
-}
-
 pub fn load_card_localization_for_language(
     set_code: &str,
     collector_number: &str,
@@ -524,10 +517,6 @@ fn find_english_related_tokens_with(
         return Ok(Vec::new());
     }
     Ok(card.take_related_tokens())
-}
-
-pub fn find_card_french_text(oracle_id: &str) -> Result<Option<String>, CardLocalizationError> {
-    find_card_text_for_language(oracle_id, "fr")
 }
 
 pub fn find_card_text_for_language(

@@ -344,23 +344,6 @@ fn store_cached_image(
     Ok(())
 }
 
-pub fn load_card_image(
-    cache_directory: impl AsRef<Path>,
-    scryfall_id: Option<&str>,
-    set_code: &str,
-    collector_number: &str,
-    size: CardImageSize,
-    face: CardImageFace,
-) -> Result<Vec<u8>, CardImageError> {
-    CardImageCache::new(cache_directory.as_ref().to_path_buf()).load(
-        scryfall_id,
-        set_code,
-        collector_number,
-        size,
-        face,
-    )
-}
-
 fn read_cached_image(path: &Path) -> Result<Option<Vec<u8>>, CardImageError> {
     match fs::read(path) {
         Ok(bytes) if is_jpeg(&bytes) && bytes.len() <= MAX_IMAGE_BYTES => {
@@ -376,11 +359,15 @@ fn read_cached_image(path: &Path) -> Result<Option<Vec<u8>>, CardImageError> {
 pub fn card_image_cache_stats(
     cache_directory: impl AsRef<Path>,
 ) -> Result<CardImageCacheStats, CardImageError> {
-    let entries = cache_entries(cache_directory.as_ref())?;
-    Ok(CardImageCacheStats {
-        image_count: entries.len(),
-        total_bytes: entries.iter().map(|entry| entry.bytes).sum(),
-    })
+    let mut stats = CardImageCacheStats {
+        image_count: 0,
+        total_bytes: 0,
+    };
+    visit_cached_files(cache_directory.as_ref(), |_, metadata| {
+        stats.image_count += 1;
+        stats.total_bytes += metadata.len();
+    })?;
+    Ok(stats)
 }
 
 pub fn clear_card_image_cache(
@@ -401,28 +388,40 @@ struct CacheEntry {
 }
 
 fn cache_entries(directory: &Path) -> Result<Vec<CacheEntry>, CardImageError> {
+    let mut images = Vec::new();
+    visit_cached_files(directory, |entry, metadata| {
+        images.push(CacheEntry {
+            path: entry.path(),
+            bytes: metadata.len(),
+            modified: metadata.modified().unwrap_or(UNIX_EPOCH),
+        });
+    })?;
+    Ok(images)
+}
+
+fn visit_cached_files(
+    directory: &Path,
+    mut visit: impl FnMut(fs::DirEntry, fs::Metadata),
+) -> Result<(), CardImageError> {
     let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error.into()),
     };
-    let mut images = Vec::new();
     for entry in entries {
         let entry = entry?;
-        let path = entry.path();
-        if !is_cache_file(&path) {
+        let is_cache_file = entry.file_name().to_str().is_some_and(|name| {
+            (name.starts_with("small-") || name.starts_with("normal-")) && name.ends_with(".jpg")
+        });
+        if !is_cache_file {
             continue;
         }
         let metadata = entry.metadata()?;
         if metadata.is_file() {
-            images.push(CacheEntry {
-                path,
-                bytes: metadata.len(),
-                modified: metadata.modified().unwrap_or(UNIX_EPOCH),
-            });
+            visit(entry, metadata);
         }
     }
-    Ok(images)
+    Ok(())
 }
 
 fn prune_card_image_cache(
@@ -459,14 +458,6 @@ fn touch_cache_file(path: &Path) -> Result<(), CardImageError> {
         .open(path)?
         .set_times(FileTimes::new().set_modified(SystemTime::now()))?;
     Ok(())
-}
-
-fn is_cache_file(path: &Path) -> bool {
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| {
-            (name.starts_with("small-") || name.starts_with("normal-")) && name.ends_with(".jpg")
-        })
 }
 
 fn card_image_url(

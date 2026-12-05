@@ -9,8 +9,8 @@ import {
   filterTypeItems,
   mostExpensiveOverviewItem,
   nextChartSelection,
-  overviewChartEntries,
   overviewDistribution,
+  overviewDistributionFromTotals,
   overviewMetrics,
   orderedManaEntries,
   selectableTypeEntries,
@@ -111,10 +111,10 @@ test("removes Kindred only from the overview type chart", () => {
   ];
 
   assert.deepEqual(
-    overviewChartEntries("types", entries).map((entry) => entry.label),
+    overviewDistributionFromTotals(entries, "types").map((entry) => entry.label),
     ["Creature", "Enchantment"],
   );
-  assert.equal(overviewChartEntries("colors", entries), entries);
+  assert.equal(overviewDistributionFromTotals(entries, "colors").length, entries.length);
 });
 
 test("combines values within a chart with OR and charts with AND", () => {
